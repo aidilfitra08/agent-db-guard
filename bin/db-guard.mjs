@@ -1,9 +1,10 @@
 #!/usr/bin/env node
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { installGuardrail, SUPPORTED_AGENTS } from "../src/installer.mjs";
+import { installGlobalGuardrail, installGuardrail, SUPPORTED_AGENTS } from "../src/installer.mjs";
 import { lockPolicyNow, printPolicyStatus, runInteractivePolicyWizard } from "../templates/runtime/policy-cli.mjs";
 
 const __filename = fileURLToPath(import.meta.url);
@@ -21,9 +22,10 @@ agent-db-guard v${getVersion()} — Universal Multi-Agent Database Safety Guardr
 
 Usage:
   db-guard init [target-dir] [--agents all|${SUPPORTED_AGENTS.join(",")}] [--mcp mysql|postgres|sqlite|mssql|mongodb] [--hermes-global]
-  db-guard status
-  db-guard policy [read_only|safe_write|dml_with_where|full_access] [--ttl 30m|2h|none] [--schema db=tier]
-  db-guard lock
+  db-guard install-global [--agents auto|all|${SUPPORTED_AGENTS.join(",")}] [--home <dir>]
+  db-guard status [--global]
+  db-guard policy [read_only|safe_write|dml_with_where|full_access] [--ttl 30m|2h|none] [--schema db=tier] [--global]
+  db-guard lock [--global]
   db-guard query "<SQL_OR_NOSQL_QUERY>" [--profile <name>] [--max-rows <n>]
   db-guard --version
   db-guard help
@@ -59,13 +61,27 @@ async function main() {
     return;
   }
 
+  if (cmd === "install-global" || cmd === "global-install") {
+    let homeDir = os.homedir();
+    let agents = "auto";
+
+    for (let i = 1; i < args.length; i++) {
+      if (args[i] === "--agents" && i + 1 < args.length) agents = args[++i];
+      else if (args[i] === "--home" && i + 1 < args.length) homeDir = args[++i];
+    }
+    installGlobalGuardrail({ homeDir, agents });
+    return;
+  }
+
+  const useGlobal = args.includes("--global") || args.includes("-g");
+
   if (cmd === "status") {
-    printPolicyStatus(process.cwd());
+    printPolicyStatus(process.cwd(), { useGlobal });
     return;
   }
 
   if (cmd === "lock") {
-    lockPolicyNow(process.cwd());
+    lockPolicyNow(process.cwd(), { useGlobal });
     return;
   }
 
@@ -75,9 +91,13 @@ async function main() {
   }
 
   if (cmd === "query") {
-    const runner = fs.existsSync(path.join(process.cwd(), ".db-guard", "db-query.mjs"))
-      ? path.join(process.cwd(), ".db-guard", "db-query.mjs")
-      : path.join(ROOT_DIR, "templates", "runtime", "db-query.mjs");
+    const localRunner = path.join(process.cwd(), ".db-guard", "db-query.mjs");
+    const globalRunner = path.join(os.homedir(), ".db-guard", "db-query.mjs");
+    const runner = fs.existsSync(localRunner)
+      ? localRunner
+      : fs.existsSync(globalRunner)
+        ? globalRunner
+        : path.join(ROOT_DIR, "templates", "runtime", "db-query.mjs");
     const res = spawnSync(process.execPath, [runner, ...args.slice(1)], { stdio: "inherit" });
     process.exit(res.status ?? 1);
   }

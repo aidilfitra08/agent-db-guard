@@ -1,6 +1,6 @@
 {
   "name": "agent-db-guard",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Universal multi-agent database safety guardrails (Cursor, Claude Code, GitHub Copilot, Gemini CLI, Antigravity, Hermes, Codex) and session-enforced read-only query runner.",
   "type": "module",
   "bin": {
@@ -9,9 +9,13 @@
   "files": [
     "bin/",
     "src/",
+    "skills/",
     "templates/",
     "mcp-templates/",
     "dba-scripts/",
+    ".cursor-plugin/",
+    ".claude-plugin/",
+    "AGENTS.md",
     "README.md",
     "CHANGELOG.md",
     "SECURITY.md",
@@ -23,6 +27,8 @@
   "keywords": [
     "ai-agent",
     "agent-skills",
+    "cursor-plugin",
+    "claude-plugin",
     "database-security",
     "guardrails",
     "sql-safety",

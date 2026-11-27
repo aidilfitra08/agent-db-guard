@@ -2,6 +2,14 @@
 
 All notable changes to `agent-db-guard` are documented in this file following [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/).
 
+## [1.1.0] - 2026-11-27
+
+### Added
+- **Machine-Wide Global Installer (`db-guard install-global`)**: Auto-detects installed AI coding agents in the user profile (`~/.cursor`, `~/.claude`, `~/.copilot`, `~/.agents`, `~/.gemini`, `~/.gemini/antigravity`, `~/.hermes`, `~/.codex`, `~/.windsurf`) and installs global user-level pre-tool hooks, global skills, and `~/.db-guard/` fallback runtime + `policy.json`.
+- **Global Fallback Policy & Connections**: `db-guard-hook.mjs`, `db-query.mjs`, and `policy-cli.mjs` (`--global` / `-g`) now automatically fall back to `~/.db-guard/policy.json` and `~/.db-guard/connections.json` whenever a project does not have a local `.db-guard/` folder.
+- **AI Self-Install Playbook (`AGENTS.md`)**: Root instructions enabling any AI coding agent to autonomously install `agent-db-guard` (globally or per-project) when pointed to a local clone or GitHub URL.
+- **Ecosystem & Marketplace Manifests**: Added `skills/db-guardrail/SKILL.md` (`skills.sh` / `npx skills add` compatible), `.cursor-plugin/plugin.json`, and `.claude-plugin/plugin.json`.
+
 ## [1.0.0] - 2026-11-27
 
 ### Added

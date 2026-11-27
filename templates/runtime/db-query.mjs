@@ -42,11 +42,17 @@ function parseArgs(argv) {
   return { query: query.trim(), profile, maxRows };
 }
 
+function getUserHome() {
+  return process.env.DB_GUARD_USER_HOME || os.homedir();
+}
+
 function resolvePolicyPath(cwd) {
   const canonical = path.join(cwd, ".db-guard", "policy.json");
   if (fs.existsSync(canonical)) return canonical;
   const legacy = path.join(cwd, ".cursor", "db-policy.json");
   if (fs.existsSync(legacy)) return legacy;
+  const globalPolicy = path.join(getUserHome(), ".db-guard", "policy.json");
+  if (fs.existsSync(globalPolicy)) return globalPolicy;
   return null;
 }
 
@@ -266,6 +272,7 @@ function resolveConnection(cwd, requestedProfile) {
   const candidates = [
     path.join(cwd, ".db-guard", "connections.json"),
     path.join(cwd, ".cursor", "db-connections.json"),
+    path.join(getUserHome(), ".db-guard", "connections.json"),
   ];
   const connFile = candidates.find((c) => fs.existsSync(c));
   if (connFile) {

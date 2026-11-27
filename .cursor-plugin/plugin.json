@@ -1,0 +1,23 @@
+{
+  "name": "agent-db-guard",
+  "description": "Tamper-proof multi-database safety guardrails, ORM wipe protection, and session-enforced read-only query runner with human-only permission tiers.",
+  "version": "1.1.0",
+  "author": {
+    "name": "Aidil Fitra"
+  },
+  "homepage": "https://github.com/aidilfitra08/agent-db-guard",
+  "repository": "https://github.com/aidilfitra08/agent-db-guard",
+  "license": "MIT",
+  "keywords": [
+    "database-security",
+    "guardrails",
+    "sql-safety",
+    "read-only",
+    "mysql",
+    "postgresql",
+    "sqlite",
+    "mongodb",
+    "redis",
+    "mcp"
+  ]
+}

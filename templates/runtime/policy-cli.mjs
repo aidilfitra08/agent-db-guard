@@ -13,8 +13,13 @@
  */
 import crypto from "node:crypto";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import readline from "node:readline";
+
+function getUserHome() {
+  return process.env.DB_GUARD_USER_HOME || os.homedir();
+}
 
 const VALID_TIERS = ["read_only", "safe_write", "dml_with_where", "full_access"];
 
@@ -103,11 +108,18 @@ function parseDurationMs(ttlStr) {
   return null;
 }
 
-function resolvePolicyFile(cwd) {
+function resolvePolicyFile(cwd, { useGlobal = false, fallbackGlobal = false } = {}) {
+  if (useGlobal) {
+    return path.join(getUserHome(), ".db-guard", "policy.json");
+  }
   const canonical = path.join(cwd, ".db-guard", "policy.json");
   if (fs.existsSync(canonical)) return canonical;
   const legacy = path.join(cwd, ".cursor", "db-policy.json");
   if (fs.existsSync(legacy)) return legacy;
+  if (fallbackGlobal) {
+    const globalPolicy = path.join(getUserHome(), ".db-guard", "policy.json");
+    if (fs.existsSync(globalPolicy)) return globalPolicy;
+  }
   return canonical;
 }
 
@@ -128,19 +140,21 @@ function readCurrentPolicy(policyPath) {
   return JSON.parse(fs.readFileSync(policyPath, "utf8"));
 }
 
-export function printPolicyStatus(cwd = process.cwd()) {
-  const policyPath = resolvePolicyFile(cwd);
+export function printPolicyStatus(cwd = process.cwd(), { useGlobal = false } = {}) {
+  const policyPath = resolvePolicyFile(cwd, { useGlobal, fallbackGlobal: true });
   if (!fs.existsSync(policyPath)) {
-    console.log("No policy.json found (effective tier: read_only). Run `db-guard init` first.");
+    console.log("No policy.json found (effective tier: read_only). Run `db-guard init` or `db-guard install-global` first.");
     return;
   }
+  const isGlobalFile = path.resolve(policyPath) === path.resolve(path.join(getUserHome(), ".db-guard", "policy.json"));
   const p = readCurrentPolicy(policyPath);
   const now = Date.now();
   const expMs = p.expiresAt ? Date.parse(p.expiresAt) : null;
   const isExpired = expMs !== null && (Number.isNaN(expMs) || now >= expMs);
   const effectiveTier = isExpired ? "read_only (expired)" : p.defaultTier;
 
-  console.log(`\nDatabase Guardrail Status (${path.relative(cwd, policyPath)})`);
+  const displayLabel = isGlobalFile ? `${policyPath} [global]` : path.relative(cwd, policyPath);
+  console.log(`\nDatabase Guardrail Status (${displayLabel})`);
   console.log(`  Configured Tier   : ${p.defaultTier}`);
   console.log(`  Effective Tier    : ${effectiveTier}`);
   console.log(`  Write Confirmation: ${p.writeConfirmation || "ask"}`);
@@ -154,16 +168,16 @@ export function printPolicyStatus(cwd = process.cwd()) {
   console.log(`  Schema Overrides  : ${overrides.length ? overrides.map(([k, v]) => `${k}=${v}`).join(", ") : "(none)"}\n`);
 }
 
-export function lockPolicyNow(cwd = process.cwd()) {
+export function lockPolicyNow(cwd = process.cwd(), { useGlobal = false } = {}) {
   assertHumanInteractiveTerminal();
-  const policyPath = resolvePolicyFile(cwd);
+  const policyPath = resolvePolicyFile(cwd, { useGlobal });
   const policy = readCurrentPolicy(policyPath);
   policy.defaultTier = "read_only";
   policy.expiresAt = null;
   policy.schemaOverrides = {};
   fs.mkdirSync(path.dirname(policyPath), { recursive: true });
   fs.writeFileSync(policyPath, JSON.stringify(policy, null, 2) + "\n");
-  console.log(`\n[LOCKED] Database policy reset to "read_only" (${path.relative(cwd, policyPath)}).\n`);
+  console.log(`\n[LOCKED] Database policy reset to "read_only" (${policyPath}).\n`);
 }
 
 function generateChallengeCode() {
@@ -184,18 +198,20 @@ export async function runInteractivePolicyWizard(argv = process.argv.slice(2), c
   let requestedTier = null;
   let requestedTtl = undefined;
   let requestedConfirm = null;
+  let useGlobal = false;
   const schemaPairs = [];
 
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === "policy" || a === "unlock") continue;
-    if (a === "--ttl" && i + 1 < argv.length) requestedTtl = argv[++i];
+    if (a === "--global" || a === "-g") useGlobal = true;
+    else if (a === "--ttl" && i + 1 < argv.length) requestedTtl = argv[++i];
     else if (a === "--confirm" && i + 1 < argv.length) requestedConfirm = argv[++i];
     else if (a === "--schema" && i + 1 < argv.length) schemaPairs.push(argv[++i]);
     else if (!a.startsWith("-") && VALID_TIERS.includes(a)) requestedTier = a;
   }
 
-  const policyPath = resolvePolicyFile(cwd);
+  const policyPath = resolvePolicyFile(cwd, { useGlobal });
   const policy = readCurrentPolicy(policyPath);
   const tty = openHardwareTty();
 
@@ -278,10 +294,11 @@ export async function runInteractivePolicyWizard(argv = process.argv.slice(2), c
 const isMain = process.argv[1] && path.resolve(process.argv[1]) === path.resolve(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1"));
 if (isMain) {
   const sub = process.argv[2] || "policy";
+  const useGlobal = process.argv.includes("--global") || process.argv.includes("-g");
   if (sub === "status") {
-    printPolicyStatus();
+    printPolicyStatus(process.cwd(), { useGlobal });
   } else if (sub === "lock") {
-    lockPolicyNow();
+    lockPolicyNow(process.cwd(), { useGlobal });
   } else {
     runInteractivePolicyWizard(process.argv.slice(2)).catch((err) => {
       process.stderr.write(`Error: ${err.message}\n`);

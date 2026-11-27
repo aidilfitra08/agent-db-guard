@@ -197,6 +197,75 @@ function main() {
 
     check("Malformed JSON fails closed (exit 2)", "INVALID_JSON", "exit2");
 
+    // 7. Global Install (`install-global`) + Uninitialized Repo Fallback Tests
+    const fakeHome = fs.mkdtempSync(path.join(os.tmpdir(), "agent-db-guard-home-"));
+    const uninitRepo = fs.mkdtempSync(path.join(os.tmpdir(), "agent-db-guard-uninit-"));
+    try {
+      fs.mkdirSync(path.join(fakeHome, ".cursor"), { recursive: true });
+      fs.mkdirSync(path.join(fakeHome, ".claude"), { recursive: true });
+      fs.writeFileSync(path.join(fakeHome, ".claude", "CLAUDE.md"), "Existing user Claude note\n");
+      fs.mkdirSync(path.join(fakeHome, ".gemini", "antigravity"), { recursive: true });
+      fs.mkdirSync(path.join(fakeHome, ".copilot"), { recursive: true });
+
+      const globInst = spawnSync(process.execPath, [cliScript, "install-global", "--home", fakeHome], { encoding: "utf8" });
+      assertCond("install-global exits cleanly (0)", globInst.status === 0, globInst.stderr);
+
+      const expectedGlobalFiles = [
+        ".db-guard/policy.json",
+        ".db-guard/db-guard-hook.mjs",
+        ".db-guard/db-query.mjs",
+        ".agents/skills/db-guardrail/SKILL.md",
+        ".cursor/hooks.json",
+        ".cursor/skills/db-guardrail/SKILL.md",
+        ".claude/settings.json",
+        ".claude/skills/db-guardrail/SKILL.md",
+        ".claude/CLAUDE.md",
+        ".copilot/skills/db-guardrail/SKILL.md",
+        ".gemini/settings.json",
+        ".gemini/skills/db-guardrail/SKILL.md",
+        ".gemini/GEMINI.md",
+        ".gemini/antigravity/skills/db-guardrail/SKILL.md",
+      ];
+      for (const rel of expectedGlobalFiles) {
+        assertCond(`Global install created ~/${rel}`, fs.existsSync(path.join(fakeHome, rel)));
+      }
+
+      const globalClaudeMd = fs.readFileSync(path.join(fakeHome, ".claude", "CLAUDE.md"), "utf8");
+      assertCond("Global ~/.claude/CLAUDE.md preserved existing user notes", globalClaudeMd.includes("Existing user Claude note"));
+
+      // Run global hook from an UNINITIALIZED project directory — should enforce ~/.db-guard/policy.json!
+      const globalHook = path.join(fakeHome, ".db-guard", "db-guard-hook.mjs");
+      const uninitDeny = spawnSync(
+        process.execPath,
+        [globalHook, "--agent", "claude"],
+        {
+          cwd: uninitRepo,
+          input: JSON.stringify({
+            hook_event_name: "PreToolUse",
+            tool_name: "Bash",
+            tool_input: { command: "mysql -e \"DROP TABLE accounts\"" },
+            cwd: uninitRepo,
+          }),
+          encoding: "utf8",
+          env: { ...process.env, DB_GUARD_USER_HOME: fakeHome },
+        }
+      );
+      const uninitParsed = JSON.parse(uninitDeny.stdout.trim());
+      assertCond(
+        "Global hook blocks DROP TABLE inside uninitialized project via ~/.db-guard/policy.json fallback",
+        uninitParsed.hookSpecificOutput?.permissionDecision === "deny"
+      );
+
+      // Verify skills.sh SKILL.md parity with templates/skill/SKILL.md
+      const tplSkill = fs.readFileSync(path.join(ROOT_DIR, "templates", "skill", "SKILL.md"), "utf8");
+      const pubSkill = fs.readFileSync(path.join(ROOT_DIR, "skills", "db-guardrail", "SKILL.md"), "utf8");
+      assertCond("skills/db-guardrail/SKILL.md matches templates/skill/SKILL.md", tplSkill === pubSkill);
+      assertCond("AGENTS.md exists at repository root", fs.existsSync(path.join(ROOT_DIR, "AGENTS.md")));
+    } finally {
+      fs.rmSync(fakeHome, { recursive: true, force: true });
+      fs.rmSync(uninitRepo, { recursive: true, force: true });
+    }
+
     console.log(`\nSummary: ${passed} passed, ${failed} failed.`);
     process.exit(failed === 0 ? 0 : 1);
   } finally {

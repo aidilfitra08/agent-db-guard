@@ -11,7 +11,12 @@
  * Self-contained zero-dependency Node.js script.
  */
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
+
+function getUserHome() {
+  return process.env.DB_GUARD_USER_HOME || os.homedir();
+}
 
 const TIER_RANK = {
   read_only: 0,
@@ -85,6 +90,8 @@ function resolvePolicyPath(cwd) {
   if (fs.existsSync(canonical)) return canonical;
   const legacy = path.join(cwd, ".cursor", "db-policy.json");
   if (fs.existsSync(legacy)) return legacy;
+  const globalPolicy = path.join(getUserHome(), ".db-guard", "policy.json");
+  if (fs.existsSync(globalPolicy)) return globalPolicy;
   return null;
 }
 

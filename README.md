@@ -13,68 +13,79 @@ Give your AI coding agent live context across schemas, views, and cross-database
 ## Why `agent-db-guard`?
 
 1. **Works Across Every Major AI Coding Agent:** One command configures native pre-execution hooks + agent skills/rules for **Cursor**, **Claude Code**, **GitHub Copilot**, **Gemini CLI**, **Google Antigravity**, **Hermes Agent**, **OpenAI Codex**, **Windsurf**, and **Cline / Roo Code**.
-2. **Works With OR Without DBA Access:**
+2. **Machine-Wide (`install-global`) OR Per-Repo (`init`):** Install once into your user profile (`~/.db-guard/`, `~/.cursor/`, `~/.claude/`, `~/.gemini/`, `~/.agents/`) so **every project on your laptop** is automatically protected, or commit per-project guardrails for your whole team.
+3. **Works With OR Without DBA Access:**
    - **No DBA Access?** Uses your project's existing `.env` or `application*.yml` credentials while enforcing **server/session-level read-only mode** (`SET SESSION TRANSACTION READ ONLY`, `default_transaction_read_only=on`, SQLite `?mode=ro`, etc.).
    - **Have DBA Access?** Includes ready-to-run least-privilege user scripts in [`dba-scripts/`](./dba-scripts).
-3. **Human-Only Permission Control (AI Cannot Intervene):** Access tiers live in `.db-guard/policy.json`. Pre-tool hooks block AI agents from editing policy/hook files or calling the policy CLI. Elevating permissions via `db-guard policy` requires a real hardware TTY (`CONIN$` / `/dev/tty`), blocks AI agent environments, prompts a random 4-character confirmation code, and supports **auto-expiring TTLs** (e.g., `--ttl 30m`).
-4. **Zero External Dependencies:** Pure Node.js (`>=18`), fast (`<50ms` hook latency), auditable, and cross-platform (Windows, macOS, Linux).
+4. **Human-Only Permission Control (AI Cannot Intervene):** Access tiers live in `policy.json`. Pre-tool hooks block AI agents from editing policy/hook files or calling the policy CLI. Elevating permissions via `db-guard policy` requires a real hardware TTY (`CONIN$` / `/dev/tty`), blocks AI agent environments, prompts a random 4-character confirmation code, and supports **auto-expiring TTLs** (e.g., `--ttl 30m`).
+5. **Zero External Dependencies:** Pure Node.js (`>=18`), fast (`<50ms` hook latency), auditable, and cross-platform (Windows, macOS, Linux).
 
 ---
 
 ## 30-Second Quickstart
 
-### Install into any project (via `npx` — no global install required)
+### Option A: Protect Every Project & AI Agent on Your Machine (`install-global`)
+
+Auto-detects installed AI agents in your home directory and sets up global hooks, global skills, and `~/.db-guard/policy.json` (`read_only` fallback):
+
+```bash
+npx github:aidilfitra08/agent-db-guard install-global
+```
+
+### Option B: Install Into a Single Repository (`init`)
 
 ```bash
 npx github:aidilfitra08/agent-db-guard init .
 ```
 
-Or install globally so `db-guard` is available everywhere:
+### Option C: Let Your AI Agent Install It for You (Zero-Effort Prompt)
+
+Paste this into Cursor, Claude Code, Copilot, Gemini CLI, or Antigravity (or point it at a local `git clone` of this repo):
+
+> *"Read https://github.com/aidilfitra08/agent-db-guard (see `AGENTS.md`) and run `install-global` so all AI agents on my machine use safe read-only database guardrails."*
+
+Or install the skill via [`skills.sh`](https://skills.sh) / Claude Code Plugins:
 
 ```bash
-npm install -g github:aidilfitra08/agent-db-guard
-db-guard init .
+npx skills add aidilfitra08/agent-db-guard
 ```
 
-### Target specific AI agents or scaffold a read-only MCP config
+### Target Specific AI Agents or Scaffold a Read-Only MCP Config
 
 ```bash
 # Install only for Claude Code and Cursor, plus a PostgreSQL read-only MCP config:
-db-guard init . --agents cursor,claude --mcp postgres
-
-# Also install globally into ~/.hermes/skills/db-guardrail for Hermes Agent:
-db-guard init . --agents hermes --hermes-global
+npx github:aidilfitra08/agent-db-guard init . --agents cursor,claude --mcp postgres
 ```
 
 ---
 
 ## Supported AI Agents
 
-| AI Agent | Native Pre-Tool Hook | Agent Skill / Rule Installed |
+| AI Agent | Native Pre-Tool Hook (Repo / Global) | Agent Skill / Rule Installed |
 | --- | --- | --- |
-| **Cursor** | `.cursor/hooks.json` (`beforeShellExecution`, `beforeMCPExecution`, `preToolUse`) | `.cursor/skills/db-guardrail/SKILL.md` + `.cursor/rules/database-safety.mdc` |
-| **Claude Code** | `.claude/settings.json` (`PreToolUse`: `Bash`, `Edit`, `Write`, `mcp__*`) | `.claude/skills/db-guardrail/SKILL.md` |
-| **GitHub Copilot** | `.github/hooks/db-guard.json` (`preToolUse`) | `.github/skills/db-guardrail/SKILL.md` + `.github/copilot-instructions.md` |
-| **Gemini CLI** | `.gemini/settings.json` (`BeforeTool`) | `.gemini/skills/db-guardrail/SKILL.md` |
-| **Google Antigravity** | `.gemini/settings.json` (when shared) + runner enforcement | `.agent/skills/db-guardrail/SKILL.md` + `.agent/rules/database-safety.md` |
-| **Hermes Agent** | Runner enforcement (`.db-guard/db-query.mjs`) | `.agents/skills/db-guardrail/SKILL.md` + `~/.hermes/skills/` (`--hermes-global`) + `AGENTS.md` |
-| **OpenAI Codex / Aider / OpenCode** | Runner enforcement (`.db-guard/db-query.mjs`) | `.agents/skills/db-guardrail/SKILL.md` + `AGENTS.md` |
-| **Windsurf & Cline / Roo Code** | Runner enforcement (`.db-guard/db-query.mjs`) | `.windsurf/rules/database-safety.md` + `.clinerules/database-safety.md` |
+| **Cursor** | `.cursor/hooks.json` / `~/.cursor/hooks.json` | `.cursor/skills/db-guardrail/` + `.cursor/rules/database-safety.mdc` |
+| **Claude Code** | `.claude/settings.json` / `~/.claude/settings.json` (`PreToolUse`) | `.claude/skills/db-guardrail/` + `~/.claude/CLAUDE.md` |
+| **GitHub Copilot** | `.github/hooks/db-guard.json` (`preToolUse`) | `.github/skills/db-guardrail/` + `~/.agents/skills/` + `copilot-instructions.md` |
+| **Gemini CLI** | `.gemini/settings.json` / `~/.gemini/settings.json` (`BeforeTool`) | `.gemini/skills/db-guardrail/` + `~/.gemini/GEMINI.md` |
+| **Google Antigravity** | `~/.gemini/settings.json` + runner enforcement | `.agent/skills/db-guardrail/` + `~/.gemini/antigravity/skills/` |
+| **Hermes Agent** | Runner enforcement (`db-query.mjs`) | `.agents/skills/db-guardrail/` + `~/.hermes/skills/` + `AGENTS.md` |
+| **OpenAI Codex / Aider / OpenCode** | Runner enforcement (`db-query.mjs`) | `.agents/skills/db-guardrail/` + `~/.codex/skills/` + `AGENTS.md` |
+| **Windsurf & Cline / Roo Code** | Runner enforcement (`db-query.mjs`) | `.windsurf/rules/` + `~/.codeium/windsurf/memories/global_rules.md` + `.clinerules/` |
 
-*(Re-running `db-guard init` is completely idempotent: existing hooks in `settings.json`/`hooks.json` and existing content in `AGENTS.md`/`copilot-instructions.md` are preserved.)*
+*(Re-running `init` or `install-global` is completely idempotent: existing hooks in `settings.json`/`hooks.json` and existing content in `CLAUDE.md`/`GEMINI.md`/`AGENTS.md`/`copilot-instructions.md` are preserved.)*
 
 ---
 
 ## Human-Only Access Control & Interactive CLI
 
-By default, every project starts locked in **`read_only`** mode. AI agents are deterministically blocked from modifying `.db-guard/*` or running `db-guard policy`.
+By default, every project and global profile starts locked in **`read_only`** mode. AI agents are deterministically blocked from modifying `.db-guard/*`, `~/.db-guard/*`, or running `db-guard policy`.
 
 As a human developer in your own terminal, manage permissions effortlessly:
 
 ```bash
 # Check current effective tier, TTL countdown, and per-schema overrides:
-npx github:aidilfitra08/agent-db-guard status
-# (or locally inside any initialized repo: node .db-guard/policy-cli.mjs status)
+node .db-guard/policy-cli.mjs status
+# (Or check global machine-wide policy: node ~/.db-guard/policy-cli.mjs status --global)
 
 # Launch the interactive human-only wizard (prompts menu + random 4-char challenge code):
 node .db-guard/policy-cli.mjs
@@ -85,7 +96,7 @@ node .db-guard/policy-cli.mjs policy safe_write --ttl 30m
 # Grant safe_write on dev_orders while keeping prod_users strictly read_only:
 node .db-guard/policy-cli.mjs policy read_only --schema dev_orders=safe_write --schema prod_users=read_only
 
-# Instantly lock everything back to read_only:
+# Instantly lock back to read_only:
 node .db-guard/policy-cli.mjs lock
 ```
 
@@ -116,9 +127,10 @@ node .db-guard/policy-cli.mjs lock
 ## Querying Databases (With or Without DBA Access)
 
 ### Condition A: Without DBA Access (Existing App Credentials)
-`.db-guard/db-query.mjs` auto-discovers credentials from `.env` (`DATABASE_URL` / `DB_*`), Spring `application*.yml` / `.properties`, or `.db-guard/connections.json` (gitignored) **without exposing passwords**, and enforces session-level read-only on the connection:
+`db-query.mjs` auto-discovers credentials from `.env` (`DATABASE_URL` / `DB_*`), Spring `application*.yml` / `.properties`, or `.db-guard/connections.json` (gitignored) **without exposing passwords**, and enforces session-level read-only on the connection:
 
 ```bash
+# Project-local runner (or ~/.db-guard/db-query.mjs when installed globally):
 node .db-guard/db-query.mjs "SELECT table_name FROM information_schema.tables LIMIT 50"
 
 # Query a secondary microservice database profile defined in .db-guard/connections.json:
