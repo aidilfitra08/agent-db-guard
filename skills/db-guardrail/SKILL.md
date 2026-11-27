@@ -1,6 +1,6 @@
 ---
 name: db-guardrail
-description: Safely inspect and query relational and NoSQL databases (MySQL, PostgreSQL, SQLite, SQL Server, Oracle, MongoDB, Redis, etc.) under the human-controlled .db-guard/policy.json guardrail. Use whenever connecting to a database, inspecting tables/views/schemas, tracing cross-microservice stored procedures or functions, or checking database records.
+description: AI Agent Plugin (Multi-Database Guardrail & Skill Suite) — safely inspect and query relational and NoSQL databases (MySQL, PostgreSQL, SQLite, SQL Server, Oracle, MongoDB, Redis, etc.) under the human-controlled .db-guard/policy.json guardrail. Use whenever connecting to a database, inspecting tables/views/schemas, tracing cross-microservice stored procedures or functions, checking database records, or installing/uninstalling agent-db-guard.
 ---
 
 # Safe Multi-Database Tracing & Querying (`agent-db-guard`)
@@ -9,7 +9,7 @@ Database access is governed by `.db-guard/policy.json` (project-level) or `~/.db
 
 ## Mandatory Safety Rules
 
-1. **Never tamper with guardrail files**: Never attempt to edit, overwrite, move, or delete `.db-guard/*`, `~/.db-guard/*`, or agent hook/MCP configuration files, and never invoke `db-guard policy` / `policy-cli.mjs`. Only the human user in an interactive terminal may change database access tiers.
+1. **Never tamper with guardrail files**: Never attempt to edit, overwrite, move, or delete `.db-guard/*`, `~/.db-guard/*`, or agent hook/MCP configuration files, and never invoke `db-guard policy` / `policy-cli.mjs`. Only the human user in an interactive terminal may elevate database access tiers.
 2. **Check active policy if unsure**: Read `.db-guard/policy.json` (or `~/.db-guard/policy.json` if project-level `.db-guard/` does not exist) to see active tier (`read_only`, `safe_write`, `dml_with_where`, `full_access`) and `schemaOverrides`.
 3. **Never leak secrets**: Never print database passwords or raw connection URLs with credentials into chat output.
 4. **Always bound reads**: Add `LIMIT` / `TOP` / `FETCH FIRST` (e.g., `LIMIT 50`) on exploratory queries.
@@ -38,14 +38,19 @@ Select a named connection profile from `.db-guard/connections.json` (for multi-D
 node .db-guard/db-query.mjs "SHOW TABLES" --profile secondary --max-rows 100
 ```
 
-## First-Time Bootstrap (If Runtime Is Not Installed Yet)
+## Installing or Uninstalling (With User Approval)
 
-If neither `.db-guard/db-query.mjs` nor `~/.db-guard/db-query.mjs` exists yet (for example, if only `SKILL.md` was installed via `skills.sh`), activate the full pre-tool hooks and session-enforced runner with a single command (ask user approval if required):
-
-```bash
-# Install into the current project only:
-npx github:aidilfitra08/agent-db-guard init .
-
-# Or install globally across all AI agents on this machine:
-npx github:aidilfitra08/agent-db-guard install-global
-```
+- **Bootstrap / Install** (if runtime is not installed yet):
+  ```bash
+  # Per-repository:
+  npx github:aidilfitra08/agent-db-guard init .
+  # Or machine-wide across all AI agents:
+  npx github:aidilfitra08/agent-db-guard install-global
+  ```
+- **Uninstall** (only when explicitly requested by the user — run standalone with `--agent-approved`; the pre-tool hook will trigger a native IDE approval prompt before removing hooks/skills while preserving other user settings):
+  ```bash
+  # Remove from current repository:
+  npx github:aidilfitra08/agent-db-guard uninstall . --agent-approved
+  # Or remove machine-wide:
+  npx github:aidilfitra08/agent-db-guard uninstall-global --agent-approved
+  ```

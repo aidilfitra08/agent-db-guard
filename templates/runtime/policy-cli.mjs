@@ -290,6 +290,24 @@ export async function runInteractivePolicyWizard(argv = process.argv.slice(2), c
   }
 }
 
+export async function confirmHumanUninstall({ scopeLabel }) {
+  assertHumanInteractiveTerminal();
+  const tty = openHardwareTty();
+  try {
+    const code = generateChallengeCode();
+    tty.write("\n=== agent-db-guard: Human Uninstall Confirmation ===\n");
+    tty.write(`Target scope: ${scopeLabel}\n`);
+    tty.write("This will remove agent-db-guard hooks, skills, and .db-guard runtime files.\n");
+    const typed = await askPrompt(tty, `Type confirmation code [${code}] to uninstall: `);
+    if (typed.toUpperCase() !== code) {
+      tty.write("Confirmation code mismatch. Uninstall cancelled.\n");
+      process.exit(1);
+    }
+  } finally {
+    tty.close();
+  }
+}
+
 // Allow direct invocation as `node .db-guard/policy-cli.mjs [status|lock|policy ...]`
 const isMain = process.argv[1] && path.resolve(process.argv[1]) === path.resolve(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1"));
 if (isMain) {

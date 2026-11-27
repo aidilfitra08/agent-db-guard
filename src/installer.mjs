@@ -44,6 +44,35 @@ function copyFileMkdir(src, dest, label) {
   console.log(`  [${label}] ${dest}`);
 }
 
+function rmPathIfExists(targetPath, label) {
+  if (!fs.existsSync(targetPath)) return false;
+  fs.rmSync(targetPath, { recursive: true, force: true });
+  console.log(`  [removed:${label}] ${targetPath}`);
+  return true;
+}
+
+function pruneEmptyParentDirs(startDir, stopAtDir) {
+  let cur = path.resolve(startDir);
+  const stop = path.resolve(stopAtDir);
+  while (cur.startsWith(stop) && cur !== stop) {
+    if (!fs.existsSync(cur)) {
+      cur = path.dirname(cur);
+      continue;
+    }
+    try {
+      const entries = fs.readdirSync(cur);
+      if (entries.length === 0) {
+        fs.rmdirSync(cur);
+        cur = path.dirname(cur);
+      } else {
+        break;
+      }
+    } catch {
+      break;
+    }
+  }
+}
+
 function upsertManagedMarkdownBlock(filePath, markdownBody, label) {
   const block = `${MANAGED_START}\n${markdownBody.trim()}\n${MANAGED_END}`;
   if (!fs.existsSync(filePath)) {
@@ -64,6 +93,25 @@ function upsertManagedMarkdownBlock(filePath, markdownBody, label) {
     const sep = existing.endsWith("\n") ? "\n" : "\n\n";
     fs.writeFileSync(filePath, existing + sep + block + "\n");
     console.log(`  [${label}] Appended managed section to ${filePath}`);
+  }
+}
+
+function removeManagedMarkdownBlock(filePath, label, rootStopDir) {
+  if (!fs.existsSync(filePath)) return;
+  const existing = fs.readFileSync(filePath, "utf8");
+  if (!existing.includes(MANAGED_START) || !existing.includes(MANAGED_END)) return;
+
+  const startIdx = existing.indexOf(MANAGED_START);
+  const endIdx = existing.indexOf(MANAGED_END) + MANAGED_END.length;
+  const cleaned = (existing.slice(0, startIdx) + existing.slice(endIdx)).replace(/\n{3,}/g, "\n\n").trim();
+
+  if (!cleaned) {
+    fs.rmSync(filePath, { force: true });
+    console.log(`  [removed:${label}] ${filePath}`);
+    if (rootStopDir) pruneEmptyParentDirs(path.dirname(filePath), rootStopDir);
+  } else {
+    fs.writeFileSync(filePath, cleaned + "\n");
+    console.log(`  [cleaned:${label}] Removed managed section from ${filePath}`);
   }
 }
 
@@ -89,6 +137,37 @@ function mergeCursorHooks(targetHooksPath, hookCommand = "node .db-guard/db-guar
   console.log(`  [cursor] ${targetHooksPath}`);
 }
 
+function removeCursorHooks(targetHooksPath, rootStopDir) {
+  if (!fs.existsSync(targetHooksPath)) return;
+  let existing;
+  try {
+    existing = JSON.parse(fs.readFileSync(targetHooksPath, "utf8"));
+  } catch {
+    return;
+  }
+  if (!existing?.hooks || typeof existing.hooks !== "object") return;
+
+  let changed = false;
+  for (const ev of Object.keys(existing.hooks)) {
+    if (!Array.isArray(existing.hooks[ev])) continue;
+    const before = existing.hooks[ev].length;
+    existing.hooks[ev] = existing.hooks[ev].filter((h) => !String(h.command || "").includes("db-guard-hook.mjs"));
+    if (existing.hooks[ev].length !== before) changed = true;
+    if (existing.hooks[ev].length === 0) delete existing.hooks[ev];
+  }
+  if (!changed) return;
+
+  const remainingKeys = Object.keys(existing).filter((k) => k !== "version" && k !== "hooks");
+  if (Object.keys(existing.hooks).length === 0 && remainingKeys.length === 0) {
+    fs.rmSync(targetHooksPath, { force: true });
+    console.log(`  [removed:cursor] ${targetHooksPath}`);
+    if (rootStopDir) pruneEmptyParentDirs(path.dirname(targetHooksPath), rootStopDir);
+  } else {
+    fs.writeFileSync(targetHooksPath, JSON.stringify(existing, null, 2) + "\n");
+    console.log(`  [cleaned:cursor] Removed db-guard hook from ${targetHooksPath}`);
+  }
+}
+
 function mergeClaudeSettings(settingsPath, hookCommand = "node .db-guard/db-guard-hook.mjs --agent claude") {
   const existing = fs.existsSync(settingsPath) ? JSON.parse(fs.readFileSync(settingsPath, "utf8")) : {};
   existing.hooks = existing.hooks || {};
@@ -106,6 +185,35 @@ function mergeClaudeSettings(settingsPath, hookCommand = "node .db-guard/db-guar
   fs.mkdirSync(path.dirname(settingsPath), { recursive: true });
   fs.writeFileSync(settingsPath, JSON.stringify(existing, null, 2) + "\n");
   console.log(`  [claude] ${settingsPath}`);
+}
+
+function removeClaudeSettings(settingsPath, rootStopDir) {
+  if (!fs.existsSync(settingsPath)) return;
+  let existing;
+  try {
+    existing = JSON.parse(fs.readFileSync(settingsPath, "utf8"));
+  } catch {
+    return;
+  }
+  if (!Array.isArray(existing?.hooks?.PreToolUse)) return;
+
+  const before = existing.hooks.PreToolUse.length;
+  existing.hooks.PreToolUse = existing.hooks.PreToolUse.filter(
+    (entry) => !Array.isArray(entry.hooks) || !entry.hooks.some((h) => String(h.command || "").includes("db-guard-hook.mjs"))
+  );
+  if (existing.hooks.PreToolUse.length === before) return;
+
+  if (existing.hooks.PreToolUse.length === 0) delete existing.hooks.PreToolUse;
+  if (Object.keys(existing.hooks).length === 0) delete existing.hooks;
+
+  if (Object.keys(existing).length === 0) {
+    fs.rmSync(settingsPath, { force: true });
+    console.log(`  [removed:claude] ${settingsPath}`);
+    if (rootStopDir) pruneEmptyParentDirs(path.dirname(settingsPath), rootStopDir);
+  } else {
+    fs.writeFileSync(settingsPath, JSON.stringify(existing, null, 2) + "\n");
+    console.log(`  [cleaned:claude] Removed db-guard hook from ${settingsPath}`);
+  }
 }
 
 function writeCopilotHooks(hooksPath, hookCmd = "node .db-guard/db-guard-hook.mjs --agent copilot") {
@@ -144,6 +252,35 @@ function mergeGeminiSettings(settingsPath, hookCommand = "node .db-guard/db-guar
   fs.mkdirSync(path.dirname(settingsPath), { recursive: true });
   fs.writeFileSync(settingsPath, JSON.stringify(existing, null, 2) + "\n");
   console.log(`  [gemini] ${settingsPath}`);
+}
+
+function removeGeminiSettings(settingsPath, rootStopDir) {
+  if (!fs.existsSync(settingsPath)) return;
+  let existing;
+  try {
+    existing = JSON.parse(fs.readFileSync(settingsPath, "utf8"));
+  } catch {
+    return;
+  }
+  if (!Array.isArray(existing?.hooks?.BeforeTool)) return;
+
+  const before = existing.hooks.BeforeTool.length;
+  existing.hooks.BeforeTool = existing.hooks.BeforeTool.filter(
+    (entry) => !Array.isArray(entry.hooks) || !entry.hooks.some((h) => String(h.command || "").includes("db-guard-hook.mjs"))
+  );
+  if (existing.hooks.BeforeTool.length === before) return;
+
+  if (existing.hooks.BeforeTool.length === 0) delete existing.hooks.BeforeTool;
+  if (Object.keys(existing.hooks).length === 0) delete existing.hooks;
+
+  if (Object.keys(existing).length === 0) {
+    fs.rmSync(settingsPath, { force: true });
+    console.log(`  [removed:gemini] ${settingsPath}`);
+    if (rootStopDir) pruneEmptyParentDirs(path.dirname(settingsPath), rootStopDir);
+  } else {
+    fs.writeFileSync(settingsPath, JSON.stringify(existing, null, 2) + "\n");
+    console.log(`  [cleaned:gemini] Removed db-guard hook from ${settingsPath}`);
+  }
 }
 
 function resolveAgentsList(agentsOption) {
@@ -305,7 +442,6 @@ export function installGlobalGuardrail({ homeDir = os.homedir(), agents = "auto"
   const mdRuleSrc = path.join(ROOT_DIR, "templates", "rules", "database-safety.md");
   const mdRuleContent = fs.readFileSync(mdRuleSrc, "utf8");
 
-  // Always install into the shared open Agent Skills directory (~/.agents/skills)
   copyFileMkdir(skillSrc, path.join(resolvedHome, ".agents", "skills", "db-guardrail", "SKILL.md"), "shared-agents-skill");
 
   if (activeAgents.has("cursor")) {
@@ -315,7 +451,6 @@ export function installGlobalGuardrail({ homeDir = os.homedir(), agents = "auto"
     );
     copyFileMkdir(skillSrc, path.join(resolvedHome, ".cursor", "skills", "db-guardrail", "SKILL.md"), "cursor-global");
 
-    // Also sync Cursor Personal Agent Store if present on Windows
     const cursorStoresRoot = path.join(resolvedHome, "AppData", "Local", "Cursor", "AgentStores", "cursor_agent_stores");
     if (fs.existsSync(cursorStoresRoot)) {
       for (const entry of fs.readdirSync(cursorStoresRoot, { withFileTypes: true })) {
@@ -374,4 +509,104 @@ export function installGlobalGuardrail({ homeDir = os.homedir(), agents = "auto"
   }
 
   console.log("\nDone! Global user-level database guardrails are active across your machine (defaultTier: read_only).\n");
+}
+
+export function uninstallGuardrail({ targetDir } = {}) {
+  const resolvedTarget = path.resolve(targetDir || process.cwd());
+  if (!fs.existsSync(resolvedTarget) || !fs.statSync(resolvedTarget).isDirectory()) {
+    throw new Error(`Target directory does not exist: ${resolvedTarget}`);
+  }
+
+  console.log(`\nUninstalling agent-db-guard from repository: ${resolvedTarget}\n`);
+
+  rmPathIfExists(path.join(resolvedTarget, ".db-guard"), "runtime");
+
+  // Cursor
+  removeCursorHooks(path.join(resolvedTarget, ".cursor", "hooks.json"), resolvedTarget);
+  rmPathIfExists(path.join(resolvedTarget, ".cursor", "rules", "database-safety.mdc"), "cursor");
+  rmPathIfExists(path.join(resolvedTarget, ".cursor", "skills", "db-guardrail"), "cursor");
+  pruneEmptyParentDirs(path.join(resolvedTarget, ".cursor", "rules"), resolvedTarget);
+  pruneEmptyParentDirs(path.join(resolvedTarget, ".cursor", "skills"), resolvedTarget);
+
+  // Claude Code
+  removeClaudeSettings(path.join(resolvedTarget, ".claude", "settings.json"), resolvedTarget);
+  rmPathIfExists(path.join(resolvedTarget, ".claude", "skills", "db-guardrail"), "claude");
+  pruneEmptyParentDirs(path.join(resolvedTarget, ".claude", "skills"), resolvedTarget);
+
+  // GitHub Copilot
+  rmPathIfExists(path.join(resolvedTarget, ".github", "hooks", "db-guard.json"), "copilot");
+  rmPathIfExists(path.join(resolvedTarget, ".github", "skills", "db-guardrail"), "copilot");
+  removeManagedMarkdownBlock(path.join(resolvedTarget, ".github", "copilot-instructions.md"), "copilot", resolvedTarget);
+  pruneEmptyParentDirs(path.join(resolvedTarget, ".github", "hooks"), resolvedTarget);
+  pruneEmptyParentDirs(path.join(resolvedTarget, ".github", "skills"), resolvedTarget);
+
+  // Gemini CLI & Antigravity
+  removeGeminiSettings(path.join(resolvedTarget, ".gemini", "settings.json"), resolvedTarget);
+  rmPathIfExists(path.join(resolvedTarget, ".gemini", "skills", "db-guardrail"), "gemini");
+  pruneEmptyParentDirs(path.join(resolvedTarget, ".gemini", "skills"), resolvedTarget);
+
+  rmPathIfExists(path.join(resolvedTarget, ".agent", "skills", "db-guardrail"), "antigravity");
+  rmPathIfExists(path.join(resolvedTarget, ".agent", "rules", "database-safety.md"), "antigravity");
+  pruneEmptyParentDirs(path.join(resolvedTarget, ".agent", "skills"), resolvedTarget);
+  pruneEmptyParentDirs(path.join(resolvedTarget, ".agent", "rules"), resolvedTarget);
+
+  // Hermes / Codex / Windsurf / Cline
+  rmPathIfExists(path.join(resolvedTarget, ".agents", "skills", "db-guardrail"), "agents-skill");
+  pruneEmptyParentDirs(path.join(resolvedTarget, ".agents", "skills"), resolvedTarget);
+  removeManagedMarkdownBlock(path.join(resolvedTarget, "AGENTS.md"), "agents-md", resolvedTarget);
+
+  rmPathIfExists(path.join(resolvedTarget, ".windsurf", "rules", "database-safety.md"), "windsurf");
+  pruneEmptyParentDirs(path.join(resolvedTarget, ".windsurf", "rules"), resolvedTarget);
+
+  rmPathIfExists(path.join(resolvedTarget, ".clinerules", "database-safety.md"), "cline");
+  pruneEmptyParentDirs(path.join(resolvedTarget, ".clinerules"), resolvedTarget);
+
+  console.log("\nDone! Removed agent-db-guard from repository (preserved all other user settings and instructions).\n");
+}
+
+export function uninstallGlobalGuardrail({ homeDir = os.homedir() } = {}) {
+  const resolvedHome = path.resolve(homeDir);
+  if (!fs.existsSync(resolvedHome) || !fs.statSync(resolvedHome).isDirectory()) {
+    throw new Error(`Home directory does not exist: ${resolvedHome}`);
+  }
+
+  console.log(`\nUninstalling global user-level agent-db-guard from: ${resolvedHome}\n`);
+
+  rmPathIfExists(path.join(resolvedHome, ".db-guard"), "global-runtime");
+  rmPathIfExists(path.join(resolvedHome, ".agents", "skills", "db-guardrail"), "shared-agents-skill");
+
+  // Cursor
+  removeCursorHooks(path.join(resolvedHome, ".cursor", "hooks.json"), resolvedHome);
+  rmPathIfExists(path.join(resolvedHome, ".cursor", "skills", "db-guardrail"), "cursor-global");
+  const cursorStoresRoot = path.join(resolvedHome, "AppData", "Local", "Cursor", "AgentStores", "cursor_agent_stores");
+  if (fs.existsSync(cursorStoresRoot)) {
+    for (const entry of fs.readdirSync(cursorStoresRoot, { withFileTypes: true })) {
+      if (entry.isDirectory() && /-u\d+$/i.test(entry.name)) {
+        rmPathIfExists(path.join(cursorStoresRoot, entry.name, "files", "skills", "db-guardrail"), "cursor-personal-store");
+      }
+    }
+  }
+
+  // Claude Code
+  removeClaudeSettings(path.join(resolvedHome, ".claude", "settings.json"), resolvedHome);
+  rmPathIfExists(path.join(resolvedHome, ".claude", "skills", "db-guardrail"), "claude-global");
+  removeManagedMarkdownBlock(path.join(resolvedHome, ".claude", "CLAUDE.md"), "claude-global", resolvedHome);
+
+  // GitHub Copilot
+  rmPathIfExists(path.join(resolvedHome, ".copilot", "skills", "db-guardrail"), "copilot-global");
+  removeManagedMarkdownBlock(path.join(resolvedHome, ".copilot", "copilot-instructions.md"), "copilot-global", resolvedHome);
+
+  // Gemini CLI & Antigravity
+  removeGeminiSettings(path.join(resolvedHome, ".gemini", "settings.json"), resolvedHome);
+  rmPathIfExists(path.join(resolvedHome, ".gemini", "skills", "db-guardrail"), "gemini-global");
+  rmPathIfExists(path.join(resolvedHome, ".gemini", "antigravity", "skills", "db-guardrail"), "antigravity-global");
+  removeManagedMarkdownBlock(path.join(resolvedHome, ".gemini", "GEMINI.md"), "gemini-global", resolvedHome);
+
+  // Hermes / Codex / Windsurf
+  rmPathIfExists(path.join(resolvedHome, ".hermes", "skills", "db-guardrail"), "hermes-global");
+  rmPathIfExists(path.join(resolvedHome, ".codex", "skills", "db-guardrail"), "codex-global");
+  removeManagedMarkdownBlock(path.join(resolvedHome, ".codex", "AGENTS.md"), "codex-global", resolvedHome);
+  removeManagedMarkdownBlock(path.join(resolvedHome, ".codeium", "windsurf", "memories", "global_rules.md"), "windsurf-global", resolvedHome);
+
+  console.log("\nDone! Removed global agent-db-guard hooks, skills, and ~/.db-guard runtime.\n");
 }

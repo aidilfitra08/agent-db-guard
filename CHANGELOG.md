@@ -2,6 +2,18 @@
 
 All notable changes to `agent-db-guard` are documented in this file following [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/).
 
+## [1.2.0] - 2026-11-27
+
+### Added
+- **Clean Uninstall Commands (`db-guard uninstall` & `db-guard uninstall-global`)**: Surgically removes `agent-db-guard` hooks, skills, `.db-guard/` runtime, and managed markdown sections while preserving all other user hooks, settings, and notes (`AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, `copilot-instructions.md`).
+- **Dual-Mode Uninstall Security (Hardware TTY + Native IDE Approval Gate)**:
+  - Running `uninstall` / `uninstall-global` in a terminal prompts for a 4-character hardware TTY confirmation code (`CONIN$` / `/dev/tty`).
+  - When a user asks their AI agent to uninstall `agent-db-guard`, `db-guard-hook.mjs` intercepts standalone `db-guard uninstall [--agent-approved]` commands and returns `ask` across Cursor, Claude Code, GitHub Copilot, and Gemini CLI — forcing a native IDE human confirmation card while hard-blocking (`deny`) any chained commands (`&&`, `;`, `|`) or direct file deletions.
+- **Plugin & Suite Positioning**: Updated `package.json`, `.cursor-plugin/plugin.json`, `.claude-plugin/plugin.json`, `README.md`, and `AGENTS.md` to position `agent-db-guard` v1 as an **AI Agent Plugin — Multi-Database Guardrail & Skill Suite**.
+
+### Fixed
+- Stripped JS/TS comments and string literals before checking TypeORM `dropSchema` and Sequelize force-sync flags in `db-guard-hook.mjs`, eliminating false positives when editing comments, tests, or error messages.
+
 ## [1.1.0] - 2026-11-27
 
 ### Added

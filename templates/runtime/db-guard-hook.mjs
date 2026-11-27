@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * agent-db-guard — Universal Multi-Agent Pre-Tool Hook Enforcer (v0.3.0)
+ * agent-db-guard — Universal Multi-Agent Pre-Tool Hook Enforcer (v1.2.0)
  *
  * Speaks the native hook protocols of:
  *   - Cursor        (beforeShellExecution, beforeMCPExecution, preToolUse)
@@ -74,15 +74,15 @@ function sendDecision(protocol, decision, reason) {
     out.user_message = `DB Guardrail blocked action: ${reason}`;
     out.agent_message = `DB Guardrail denied this action (${reason}). Access is controlled exclusively by the human user via .db-guard/policy.json.`;
   } else if (decision === "ask") {
-    out.user_message = `DB Guardrail: ${reason} — approve this database write operation?`;
-    out.agent_message = `DB Guardrail requires user confirmation for this write operation (${reason}).`;
+    out.user_message = `DB Guardrail confirmation required: ${reason}`;
+    out.agent_message = `DB Guardrail requires explicit human approval for this operation (${reason}).`;
   }
   process.stdout.write(JSON.stringify(out) + "\n");
   process.exit(0);
 }
 
 // ============================================================================
-// 1. Policy Loading (.db-guard/policy.json with TTL Auto-Expiry)
+// 1. Policy Loading (.db-guard/policy.json with TTL Auto-Expiry & Global Fallback)
 // ============================================================================
 
 function resolvePolicyPath(cwd) {
@@ -156,7 +156,7 @@ function minTier(a, b) {
 }
 
 // ============================================================================
-// 2. Multi-Agent Anti-Tamper Protection
+// 2. Multi-Agent Anti-Tamper Protection & Approval-Gated Uninstall
 // ============================================================================
 
 function isProtectedGuardrailPath(rawPath, cwd) {
@@ -217,8 +217,28 @@ function extractFilePathsFromToolInput(toolInput) {
   return paths;
 }
 
+function isStandaloneUninstallCommand(command) {
+  const segments = splitShellSegments(command);
+  if (segments.length !== 1) return false;
+  const seg = segments[0].replace(/\\/g, "/");
+  return /\bdb-guard(?:\.mjs)?["']?\s+(uninstall|uninstall-global|remove|remove-global)\b/i.test(seg);
+}
+
 function checkShellAntiTamper(command) {
   const norm = command.replace(/\\/g, "/");
+
+  if (/\bdb-guard(?:\.mjs)?["']?\s+(uninstall|uninstall-global|remove|remove-global)\b/i.test(norm)) {
+    if (!isStandaloneUninstallCommand(command)) {
+      return {
+        status: "deny",
+        reason: "Chaining commands alongside `db-guard uninstall` is forbidden for security.",
+      };
+    }
+    return {
+      status: "ask",
+      reason: "Uninstall agent-db-guard (removes DB guardrails & hooks) — ONLY approve if you explicitly asked to remove it",
+    };
+  }
 
   const strictTokens = [
     /\.db-guard\/policy\.json/i,
@@ -238,7 +258,10 @@ function checkShellAntiTamper(command) {
   ];
   for (const pat of strictTokens) {
     if (pat.test(norm)) {
-      return "Guardrail configuration (policy.json, agent hooks, mcp.json) is human-only and cannot be accessed or modified via shell.";
+      return {
+        status: "deny",
+        reason: "Guardrail configuration (policy.json, agent hooks, mcp.json) is human-only and cannot be accessed or modified via shell.",
+      };
     }
   }
 
@@ -251,7 +274,12 @@ function checkShellAntiTamper(command) {
       /\bopen\s*\([^)]*['"][wa+]['"]/i,
     ];
     for (const w of writeIndicators) {
-      if (w.test(norm)) return "Modifying or deleting .db-guard runtime scripts via shell is forbidden.";
+      if (w.test(norm)) {
+        return {
+          status: "deny",
+          reason: "Modifying or deleting .db-guard runtime scripts via shell is forbidden.",
+        };
+      }
     }
   }
 
@@ -270,6 +298,15 @@ function stripSqlCommentsAndLiterals(sql) {
     .replace(/\$([a-zA-Z0-9_]*)\$[\s\S]*?\$\1\$/g, "''")
     .replace(/'(?:''|\\'|[^'])*'/g, "''")
     .replace(/"(?:""|\\"|[^"])*"/g, '""');
+}
+
+function stripJsCommentsAndStrings(code) {
+  return code
+    .replace(/\/\*[\s\S]*?\*\//g, " ")
+    .replace(/\/\/[^\r\n]*/g, " ")
+    .replace(/'(?:\\.|[^'\\])*'/g, "''")
+    .replace(/"(?:\\.|[^"\\])*"/g, '""')
+    .replace(/`(?:\\.|[^`\\])*`/g, "``");
 }
 
 function extractReferencedSchemas(rawSql, policy) {
@@ -532,8 +569,8 @@ function checkDestructiveOrmCli(segment, policy) {
 
 function evaluateShellCommand(command, policy) {
   if (typeof command !== "string" || !command.trim()) return { status: "allow" };
-  const tamperReason = checkShellAntiTamper(command);
-  if (tamperReason) return { status: "deny", reason: tamperReason };
+  const tamperCheck = checkShellAntiTamper(command);
+  if (tamperCheck) return tamperCheck;
 
   const segments = splitShellSegments(command);
   let needsAsk = false;
@@ -621,8 +658,9 @@ function checkConfigFileEdit(toolInput, cwd, policy) {
   }
 
   if (/\.(ts|js|mjs|cjs|json)$/i.test(filePath)) {
-    if (/\bdropSchema\s*:\s*true\b/.test(content)) return "Blocked enabling TypeORM dropSchema: true.";
-    if (/\.sync\s*\(\s*\{[^}]*\bforce\s*:\s*true\b/.test(content)) return "Blocked enabling Sequelize sync({ force: true }).";
+    const codeOnly = /\.json$/i.test(filePath) ? content : stripJsCommentsAndStrings(content);
+    if (/\bdropSchema\s*:\s*true\b/.test(codeOnly)) return "Blocked enabling TypeORM dropSchema option.";
+    if (/\.sync\s*\(\s*\{[^}]*\bforce\s*:\s*true\b/.test(codeOnly)) return "Blocked enabling Sequelize force-sync option.";
   }
   return null;
 }

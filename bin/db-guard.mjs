@@ -4,8 +4,19 @@ import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { installGlobalGuardrail, installGuardrail, SUPPORTED_AGENTS } from "../src/installer.mjs";
-import { lockPolicyNow, printPolicyStatus, runInteractivePolicyWizard } from "../templates/runtime/policy-cli.mjs";
+import {
+  installGlobalGuardrail,
+  installGuardrail,
+  SUPPORTED_AGENTS,
+  uninstallGlobalGuardrail,
+  uninstallGuardrail,
+} from "../src/installer.mjs";
+import {
+  confirmHumanUninstall,
+  lockPolicyNow,
+  printPolicyStatus,
+  runInteractivePolicyWizard,
+} from "../templates/runtime/policy-cli.mjs";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -18,11 +29,13 @@ function getVersion() {
 
 function printHelp() {
   console.log(`
-agent-db-guard v${getVersion()} — Universal Multi-Agent Database Safety Guardrails
+agent-db-guard v${getVersion()} — AI Agent Plugin: Multi-Database Guardrail & Skill Suite
 
 Usage:
   db-guard init [target-dir] [--agents all|${SUPPORTED_AGENTS.join(",")}] [--mcp mysql|postgres|sqlite|mssql|mongodb] [--hermes-global]
   db-guard install-global [--agents auto|all|${SUPPORTED_AGENTS.join(",")}] [--home <dir>]
+  db-guard uninstall [target-dir] [--agent-approved]
+  db-guard uninstall-global [--home <dir>] [--agent-approved]
   db-guard status [--global]
   db-guard policy [read_only|safe_write|dml_with_where|full_access] [--ttl 30m|2h|none] [--schema db=tier] [--global]
   db-guard lock [--global]
@@ -70,6 +83,40 @@ async function main() {
       else if (args[i] === "--home" && i + 1 < args.length) homeDir = args[++i];
     }
     installGlobalGuardrail({ homeDir, agents });
+    return;
+  }
+
+  if (cmd === "uninstall" || cmd === "remove") {
+    let targetDir = process.cwd();
+    let agentApproved = false;
+
+    for (let i = 1; i < args.length; i++) {
+      if (args[i] === "--agent-approved") agentApproved = true;
+      else if (!args[i].startsWith("-")) targetDir = args[i];
+    }
+
+    const resolvedTarget = path.resolve(targetDir);
+    if (!agentApproved) {
+      await confirmHumanUninstall({ scopeLabel: `Repository (${resolvedTarget})` });
+    }
+    uninstallGuardrail({ targetDir: resolvedTarget });
+    return;
+  }
+
+  if (cmd === "uninstall-global" || cmd === "remove-global") {
+    let homeDir = os.homedir();
+    let agentApproved = false;
+
+    for (let i = 1; i < args.length; i++) {
+      if (args[i] === "--home" && i + 1 < args.length) homeDir = args[++i];
+      else if (args[i] === "--agent-approved") agentApproved = true;
+    }
+
+    const resolvedHome = path.resolve(homeDir);
+    if (!agentApproved) {
+      await confirmHumanUninstall({ scopeLabel: `Global User Profile (${resolvedHome})` });
+    }
+    uninstallGlobalGuardrail({ homeDir: resolvedHome });
     return;
   }
 

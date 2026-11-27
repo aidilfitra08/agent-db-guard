@@ -261,6 +261,75 @@ function main() {
       const pubSkill = fs.readFileSync(path.join(ROOT_DIR, "skills", "db-guardrail", "SKILL.md"), "utf8");
       assertCond("skills/db-guardrail/SKILL.md matches templates/skill/SKILL.md", tplSkill === pubSkill);
       assertCond("AGENTS.md exists at repository root", fs.existsSync(path.join(ROOT_DIR, "AGENTS.md")));
+
+      // 8. Uninstall & Approval-Gate Tests (v1.2.0)
+      check("Cursor: Standalone `db-guard uninstall` returns ask (native IDE approval card)", {
+        hook_event_name: "beforeShellExecution",
+        tool_name: "Shell",
+        command: "npx github:aidilfitra08/agent-db-guard uninstall . --agent-approved",
+      }, "ask", ["--agent", "cursor"]);
+
+      check("Claude Code: Standalone `db-guard uninstall-global` returns ask", {
+        hook_event_name: "PreToolUse",
+        tool_name: "Bash",
+        tool_input: { command: "db-guard uninstall-global --agent-approved" },
+      }, "ask", ["--agent", "claude"]);
+
+      check("Hook DENIES chained command alongside `db-guard uninstall`", {
+        hook_event_name: "PreToolUse",
+        tool_name: "Bash",
+        tool_input: { command: "db-guard uninstall . --agent-approved && psql -c \"DROP TABLE users\"" },
+      }, "deny", ["--agent", "claude"]);
+
+      check("Hook ALLOWS JS comment mentioning TypeORM option without false positive", {
+        hook_event_name: "preToolUse",
+        tool_name: "Write",
+        tool_input: { path: "src/notes.ts", contents: "// Never set " + "dropSchema" + ": true in production\nexport const x = 1;\n" },
+      }, "allow", ["--agent", "cursor"]);
+
+      check("Hook DENIES real JS config enabling TypeORM option", {
+        hook_event_name: "preToolUse",
+        tool_name: "Write",
+        tool_input: { path: "src/data-source.ts", contents: "export const ds = { " + "dropSchema" + ": true };\n" },
+      }, "deny", ["--agent", "cursor"]);
+
+      const nonTtyUninst = spawnSync(process.execPath, [cliScript, "uninstall", tmpDir], {
+        cwd: tmpDir,
+        input: "ABCD\n",
+        encoding: "utf8",
+        env: { ...process.env, CI: "" },
+      });
+      assertCond("`db-guard uninstall` without --agent-approved rejects non-TTY stdin (exit 3)", nonTtyUninst.status === 3);
+
+      // Run uninstall-global on fakeHome and verify clean removal + preserved user notes
+      const globUninst = spawnSync(
+        process.execPath,
+        [cliScript, "uninstall-global", "--home", fakeHome, "--agent-approved"],
+        { encoding: "utf8" }
+      );
+      assertCond("uninstall-global exits cleanly (0)", globUninst.status === 0, globUninst.stderr);
+      assertCond("uninstall-global removed ~/.db-guard", !fs.existsSync(path.join(fakeHome, ".db-guard")));
+      assertCond("uninstall-global removed ~/.cursor/hooks.json", !fs.existsSync(path.join(fakeHome, ".cursor", "hooks.json")));
+      const cleanedClaudeMd = fs.readFileSync(path.join(fakeHome, ".claude", "CLAUDE.md"), "utf8");
+      assertCond(
+        "uninstall-global preserved user notes in ~/.claude/CLAUDE.md while stripping managed section",
+        cleanedClaudeMd.includes("Existing user Claude note") && !cleanedClaudeMd.includes("agent-db-guard:start")
+      );
+
+      // Run repo uninstall on tmpDir and verify clean removal + preserved AGENTS.md header
+      const repoUninst = spawnSync(
+        process.execPath,
+        [cliScript, "uninstall", tmpDir, "--agent-approved"],
+        { encoding: "utf8" }
+      );
+      assertCond("repo uninstall exits cleanly (0)", repoUninst.status === 0, repoUninst.stderr);
+      assertCond("repo uninstall removed .db-guard", !fs.existsSync(path.join(tmpDir, ".db-guard")));
+      assertCond("repo uninstall removed .cursor/hooks.json", !fs.existsSync(path.join(tmpDir, ".cursor", "hooks.json")));
+      const cleanedRepoAgentsMd = fs.readFileSync(path.join(tmpDir, "AGENTS.md"), "utf8");
+      assertCond(
+        "repo uninstall preserved existing AGENTS.md header while stripping managed section",
+        cleanedRepoAgentsMd.includes("# Existing Project Agents Guide") && !cleanedRepoAgentsMd.includes("agent-db-guard:start")
+      );
     } finally {
       fs.rmSync(fakeHome, { recursive: true, force: true });
       fs.rmSync(uninitRepo, { recursive: true, force: true });

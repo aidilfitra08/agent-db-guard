@@ -4,21 +4,22 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE)
 [![Zero Dependencies](https://img.shields.io/badge/dependencies-0-brightgreen.svg)](./package.json)
 
-**Tamper-proof, multi-database safety guardrails and session-enforced read-only query runner for AI coding agents.**
+**AI Agent Plugin — Multi-Database Guardrail & Skill Suite**
 
-Give your AI coding agent live context across schemas, views, and cross-database stored procedures — **without risking `DELETE`, `TRUNCATE`, `DROP`, or accidental ORM schema wipes**, and with **human-only permission elevation** that the AI can never override.
+Tamper-proof pre-tool safety hooks, cross-framework ORM wipe protection, and a session-enforced read-only query runner for AI coding agents — give your agent live context across schemas, views, and cross-database stored procedures **without risking `DELETE`, `TRUNCATE`, `DROP`, or accidental schema resets**, backed by **human-only permission tiers**.
 
 ---
 
 ## Why `agent-db-guard`?
 
-1. **Works Across Every Major AI Coding Agent:** One command configures native pre-execution hooks + agent skills/rules for **Cursor**, **Claude Code**, **GitHub Copilot**, **Gemini CLI**, **Google Antigravity**, **Hermes Agent**, **OpenAI Codex**, **Windsurf**, and **Cline / Roo Code**.
-2. **Machine-Wide (`install-global`) OR Per-Repo (`init`):** Install once into your user profile (`~/.db-guard/`, `~/.cursor/`, `~/.claude/`, `~/.gemini/`, `~/.agents/`) so **every project on your laptop** is automatically protected, or commit per-project guardrails for your whole team.
-3. **Works With OR Without DBA Access:**
+1. **More Than a Prompt Skill (Full AI Agent Plugin & Guardrail Suite):** Combines Agent Skills (`SKILL.md`), deterministic pre-execution hooks (`db-guard-hook.mjs`), a session-enforced multi-DB query runner (`db-query.mjs`), and a hardware-TTY policy CLI (`policy-cli.mjs`).
+2. **Works Across Every Major AI Coding Agent:** One command configures native pre-execution hooks + agent skills/rules for **Cursor**, **Claude Code**, **GitHub Copilot**, **Gemini CLI**, **Google Antigravity**, **Hermes Agent**, **OpenAI Codex**, **Windsurf**, and **Cline / Roo Code**.
+3. **Machine-Wide (`install-global`) OR Per-Repo (`init`):** Install once into your user profile (`~/.db-guard/`, `~/.cursor/`, `~/.claude/`, `~/.gemini/`, `~/.agents/`) so **every project on your laptop** is automatically protected, or install locally per repository (`init`) — project-level `.db-guard/policy.json` takes precedence over global fallback.
+4. **Works With OR Without DBA Access:**
    - **No DBA Access?** Uses your project's existing `.env` or `application*.yml` credentials while enforcing **server/session-level read-only mode** (`SET SESSION TRANSACTION READ ONLY`, `default_transaction_read_only=on`, SQLite `?mode=ro`, etc.).
    - **Have DBA Access?** Includes ready-to-run least-privilege user scripts in [`dba-scripts/`](./dba-scripts).
-4. **Human-Only Permission Control (AI Cannot Intervene):** Access tiers live in `policy.json`. Pre-tool hooks block AI agents from editing policy/hook files or calling the policy CLI. Elevating permissions via `db-guard policy` requires a real hardware TTY (`CONIN$` / `/dev/tty`), blocks AI agent environments, prompts a random 4-character confirmation code, and supports **auto-expiring TTLs** (e.g., `--ttl 30m`).
-5. **Zero External Dependencies:** Pure Node.js (`>=18`), fast (`<50ms` hook latency), auditable, and cross-platform (Windows, macOS, Linux).
+5. **Human-Only Permission Control (AI Cannot Self-Elevate):** Access tiers live in `policy.json`. Pre-tool hooks block AI agents from editing policy/hook files or calling `db-guard policy`. Elevating permissions requires a real hardware TTY (`CONIN$` / `/dev/tty`), blocks AI agent environments, prompts a random 4-character confirmation code, and supports **auto-expiring TTLs** (e.g., `--ttl 30m`).
+6. **Zero External Dependencies:** Pure Node.js (`>=18`), fast (`<50ms` hook latency), auditable, and cross-platform (Windows, macOS, Linux).
 
 ---
 
@@ -32,10 +33,13 @@ Auto-detects installed AI agents in your home directory and sets up global hooks
 npx github:aidilfitra08/agent-db-guard install-global
 ```
 
-### Option B: Install Into a Single Repository (`init`)
+### Option B: Install Locally Into a Single Repository (`init`)
 
 ```bash
 npx github:aidilfitra08/agent-db-guard init .
+
+# Target specific agents or scaffold a read-only MCP config:
+npx github:aidilfitra08/agent-db-guard init . --agents cursor,claude --mcp postgres
 ```
 
 ### Option C: Let Your AI Agent Install It for You (Zero-Effort Prompt)
@@ -48,13 +52,6 @@ Or install the skill via [`skills.sh`](https://skills.sh) / Claude Code Plugins:
 
 ```bash
 npx skills add aidilfitra08/agent-db-guard
-```
-
-### Target Specific AI Agents or Scaffold a Read-Only MCP Config
-
-```bash
-# Install only for Claude Code and Cursor, plus a PostgreSQL read-only MCP config:
-npx github:aidilfitra08/agent-db-guard init . --agents cursor,claude --mcp postgres
 ```
 
 ---
@@ -73,6 +70,26 @@ npx github:aidilfitra08/agent-db-guard init . --agents cursor,claude --mcp postg
 | **Windsurf & Cline / Roo Code** | Runner enforcement (`db-query.mjs`) | `.windsurf/rules/` + `~/.codeium/windsurf/memories/global_rules.md` + `.clinerules/` |
 
 *(Re-running `init` or `install-global` is completely idempotent: existing hooks in `settings.json`/`hooks.json` and existing content in `CLAUDE.md`/`GEMINI.md`/`AGENTS.md`/`copilot-instructions.md` are preserved.)*
+
+---
+
+## Uninstalling Cleanly (Human TTY or Approval-Gated AI Uninstall)
+
+`agent-db-guard` removes only its own hooks, skills, `.db-guard/` runtime, and managed markdown sections — leaving all your other hooks, settings, and notes untouched.
+
+### 1. In Your Own Terminal (Prompts 4-Char Hardware TTY Confirmation Code)
+
+```bash
+# Remove from the current repository:
+npx github:aidilfitra08/agent-db-guard uninstall .
+
+# Remove globally across your machine:
+npx github:aidilfitra08/agent-db-guard uninstall-global
+```
+
+### 2. Asking Your AI Agent to Uninstall It for You
+
+AI agents are hard-blocked from silently deleting `.db-guard/*` or editing hook files (`rm`, `Write`, `Edit` are denied). However, if you explicitly ask your AI *"uninstall `agent-db-guard` for me"*, it runs `db-guard uninstall . --agent-approved` (standalone — command chaining is blocked), which triggers a **mandatory native IDE confirmation card (`ask`)** so nothing is removed unless you click **Approve**.
 
 ---
 
@@ -116,7 +133,7 @@ node .db-guard/policy-cli.mjs lock
 - **Databases:** MySQL / MariaDB, PostgreSQL / CockroachDB / Supabase / Neon, SQLite / LibSQL, SQL Server (MSSQL), Oracle DB, ClickHouse, DuckDB, MongoDB, Redis / Valkey, Neo4j (Cypher), Cassandra / ScyllaDB, and AWS DynamoDB.
 - **Cross-Framework ORM Reset Protections:** Automatically blocks AI agents from wiping schemas on startup or via CLI across:
   - **Java / Kotlin:** Hibernate `ddl-auto: create | create-drop`, `spring.sql.init.mode: always`, `liquibase.drop-first: true`, `flyway.clean-disabled: false`, Quarkus `drop-and-create`, `mvn flyway:clean`, `liquibase:dropAll`
-  - **Node / TypeScript:** `prisma migrate reset`, `prisma db push --force-reset`, `drizzle-kit drop`, `typeorm schema:drop`, `dropSchema: true`, Sequelize `sync({ force: true })` / `db:drop`, `knex migrate:rollback --all`
+  - **Node / TypeScript:** `prisma migrate reset`, `prisma db push --force-reset`, `drizzle-kit drop`, `typeorm schema:drop`, TypeORM `dropSchema`, Sequelize force-sync / `db:drop`, `knex migrate:rollback --all`
   - **Python:** `manage.py flush`, `manage.py reset_db`, `alembic downgrade base`
   - **Rust:** `sqlx database drop/reset`, `diesel database reset`, `sea-orm-cli migrate fresh/reset`
   - **Go:** `goose reset`, `atlas schema clean`, `migrate ... drop`
