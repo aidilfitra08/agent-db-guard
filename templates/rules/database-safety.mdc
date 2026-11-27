@@ -1,0 +1,26 @@
+---
+description: Enforce multi-database safety policy (.db-guard/policy.json), prevent destructive ORM/schema resets, and protect human-only DB guardrail files
+alwaysApply: true
+---
+
+# Multi-Database Safety & Access Policy Rule
+
+Database access in this repository is governed by `.db-guard/policy.json` and enforced by `.db-guard/db-guard-hook.mjs`.
+
+## 1. Human-Only Access Control (Never Tamper)
+- **NEVER** attempt to create, edit, overwrite, move, or delete `.db-guard/*` or agent hook/MCP config files.
+- Only the human user may change DB access tiers (`read_only`, `safe_write`, `dml_with_where`, `full_access`).
+- If a task requires higher DB privileges than `.db-guard/policy.json` permits, stop and ask the user whether they want to run the query themselves or elevate `.db-guard/policy.json`.
+
+## 2. Default Read-Only Inspection & Cross-DB Tracing
+- Unless `.db-guard/policy.json` explicitly grants a higher tier, execute **only** read-only operations:
+  - **SQL (MySQL, PostgreSQL, SQLite, MSSQL, Oracle, ClickHouse, DuckDB):** `SELECT`, `WITH ... SELECT`, `SHOW`, `DESCRIBE`, `EXPLAIN`, read-only `PRAGMA`. Always add `LIMIT` (e.g., `LIMIT 50`).
+  - **Stored Procedures / Functions:** Inspect definitions via metadata (`SHOW CREATE PROCEDURE`, `pg_get_functiondef()`, `OBJECT_DEFINITION()`, `ALL_SOURCE`) instead of calling `CALL` / `EXEC`.
+  - **NoSQL (MongoDB, Redis, Cassandra, Neo4j, DynamoDB):** Use only read commands (`find`, `aggregate`, `GET`, `SCAN`, `MATCH ... RETURN`, `describe-*`).
+- Never print raw database passwords or connection strings into chat responses.
+
+## 3. Protect Application DB Lifecycle Across All Frameworks
+- **NEVER** configure an application or ORM to wipe/recreate schemas on startup or via CLI resets unless explicitly authorized:
+  - **Java / Kotlin:** Never set `ddl-auto` to `create` / `create-drop`, `spring.sql.init.mode: always`, `drop-first: true`, or `clean-disabled: false`.
+  - **Node / TS:** Never run `prisma migrate reset`, `prisma db push --force-reset`, `drizzle-kit drop`, `typeorm schema:drop`, `dropSchema: true`, or `sync({ force: true })`.
+  - **Python / Rust / Go / PHP / Ruby / .NET:** Never run `manage.py flush`, `alembic downgrade base`, `sqlx database reset`, `diesel database reset`, `sea-orm-cli migrate fresh`, `goose reset`, `artisan migrate:fresh`, `rails db:reset`, or `dotnet ef database drop`.

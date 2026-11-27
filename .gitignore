@@ -1,0 +1,12 @@
+node_modules/
+npm-debug.log*
+.DS_Store
+Thumbs.db
+
+# Local database credentials (never commit)
+.db-guard/connections.json
+.cursor/mcp.json
+.cursor/db-connections.json
+.env
+.env.*
+!.env.example

@@ -1,0 +1,16 @@
+{
+  "$comment": "HUMAN-ONLY FILE: AI coding agents are deterministically blocked from modifying or deleting this file.",
+  "version": 1,
+  "defaultTier": "read_only",
+  "defaultSchema": "",
+  "writeConfirmation": "ask",
+  "schemaOverrides": {},
+  "allowedReadOnlyProcedures": [],
+  "allowDestructiveOrmResetInFullAccess": false,
+  "_tierGuide": {
+    "read_only": "Default. Only SELECT, WITH..SELECT, SHOW, DESCRIBE, EXPLAIN, read-only PRAGMA, and read-only NoSQL commands.",
+    "safe_write": "Allows read_only + INSERT and bounded UPDATE (must include non-trivial WHERE). Blocks DELETE, TRUNCATE, DROP, ALTER.",
+    "dml_with_where": "Allows safe_write + bounded DELETE (must include non-trivial WHERE). Blocks TRUNCATE, DROP, ALTER, FLUSHALL.",
+    "full_access": "Allows all DML, DDL (CREATE, ALTER, DROP, TRUNCATE), and stored procedure execution. Policy and hook files remain locked against AI edits."
+  }
+}

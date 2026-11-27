@@ -1,0 +1,44 @@
+{
+  "name": "agent-db-guard",
+  "version": "0.1.0",
+  "description": "Tamper-proof multi-database safety guardrails and session-enforced read-only query runner for AI coding agents.",
+  "type": "module",
+  "bin": {
+    "db-guard": "./bin/db-guard.mjs"
+  },
+  "files": [
+    "bin/",
+    "src/",
+    "templates/",
+    "mcp-templates/",
+    "dba-scripts/",
+    "README.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "test": "node test/guardrail.test.mjs"
+  },
+  "keywords": [
+    "ai-agent",
+    "database-security",
+    "guardrails",
+    "sql-safety",
+    "mcp",
+    "cursor",
+    "read-only",
+    "mysql",
+    "postgresql",
+    "sqlite",
+    "mongodb",
+    "redis"
+  ],
+  "author": "Aidil Fitra (@aidilfitra08)",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/aidilfitra08/agent-db-guard.git"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  }
+}

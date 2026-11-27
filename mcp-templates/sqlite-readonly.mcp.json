@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "sqlite-readonly": {
+      "command": "npx",
+      "args": ["-y", "mcp-server-sqlite-npx", "./path/to/database.db"]
+    }
+  }
+}

@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "mongodb-readonly": {
+      "command": "npx",
+      "args": ["-y", "mongodb-mcp-server", "--readOnly"],
+      "env": {
+        "MDB_MCP_CONNECTION_STRING": "mongodb://<DB_USER>:<DB_PASSWORD>@127.0.0.1:27017/<DB_NAME>"
+      }
+    }
+  }
+}

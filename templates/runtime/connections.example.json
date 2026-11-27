@@ -1,0 +1,36 @@
+{
+  "$comment": "Copy to .db-guard/connections.json (gitignored) if credentials are not auto-discovered from .env or application*.yml.",
+  "defaultProfile": "main",
+  "profiles": {
+    "main": {
+      "engine": "auto",
+      "envFile": ".env",
+      "envVar": "DATABASE_URL",
+      "springConfig": "src/main/resources/application-dev.yml"
+    },
+    "mysql_example": {
+      "engine": "mysql",
+      "url": "mysql://username:password@127.0.0.1:3306/my_database"
+    },
+    "postgres_example": {
+      "engine": "postgres",
+      "url": "postgresql://username:password@127.0.0.1:5432/my_database"
+    },
+    "sqlite_example": {
+      "engine": "sqlite",
+      "file": "./dev.db"
+    },
+    "mssql_example": {
+      "engine": "mssql",
+      "url": "sqlserver://username:password@127.0.0.1:1433;database=my_database"
+    },
+    "mongodb_example": {
+      "engine": "mongodb",
+      "url": "mongodb://username:password@127.0.0.1:27017/my_database"
+    },
+    "redis_example": {
+      "engine": "redis",
+      "url": "redis://:password@127.0.0.1:6379/0"
+    }
+  }
+}
