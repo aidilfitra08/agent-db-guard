@@ -1,6 +1,6 @@
 {
   "name": "agent-db-guard",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Tamper-proof multi-database safety guardrails and session-enforced read-only query runner for AI coding agents.",
   "type": "module",
   "bin": {

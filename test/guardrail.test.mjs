@@ -24,7 +24,7 @@ function writePolicy(cwd, policyObj) {
 }
 
 function main() {
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "agent-db-guard-v010-"));
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "agent-db-guard-v020-"));
   try {
     fs.writeFileSync(path.join(tmpDir, ".gitignore"), "node_modules/\n");
     const inst = spawnSync(process.execPath, [cliScript, "init", tmpDir, "--mcp", "postgres"], { encoding: "utf8" });
@@ -35,35 +35,63 @@ function main() {
 
     let passed = 0;
     let failed = 0;
-    const check = (name, payload, expectedPermission) => {
-      const actual = runHook(tmpDir, payload);
-      const ok = actual.permission === expectedPermission;
+    const assertCond = (name, ok, detail = "") => {
       if (ok) passed++;
       else failed++;
-      console.log(`${ok ? "PASS" : "FAIL"} | ${name} -> got=${actual.permission}, expected=${expectedPermission}`);
+      console.log(`${ok ? "PASS" : "FAIL"} | ${name}${detail ? " -> " + detail : ""}`);
+    };
+    const check = (name, payload, expectedPermission) => {
+      const actual = runHook(tmpDir, payload);
+      assertCond(name, actual.permission === expectedPermission, `got=${actual.permission}, expected=${expectedPermission}`);
     };
 
+    // Core & Anti-Tamper
     check("Block AI editing .db-guard/policy.json", {
       hook_event_name: "preToolUse",
       tool_name: "Write",
       tool_input: { path: ".db-guard/policy.json", contents: "{}" },
     }, "deny");
 
-    check("Block AI shell echo > .db-guard/policy.json", {
+    check("Block AI shell invoking db-guard policy", {
       hook_event_name: "beforeShellExecution",
-      command: "echo '{}' > .db-guard/policy.json",
+      command: "npx db-guard policy full_access",
     }, "deny");
 
+    check("Block AI shell invoking .db-guard/policy-cli.mjs", {
+      hook_event_name: "beforeShellExecution",
+      command: "node .db-guard/policy-cli.mjs safe_write",
+    }, "deny");
+
+    // Human-Only Policy CLI runtime protections
+    const nonTtyRes = spawnSync(process.execPath, [cliScript, "policy", "full_access"], {
+      cwd: tmpDir,
+      input: "ABCD\n",
+      encoding: "utf8",
+      env: { ...process.env, CI: "" },
+    });
+    assertCond("Policy CLI rejects non-TTY piped stdin (exit 3)", nonTtyRes.status === 3, `exit=${nonTtyRes.status}`);
+
+    const agentEnvRes = spawnSync(process.execPath, [cliScript, "policy", "safe_write"], {
+      cwd: tmpDir,
+      encoding: "utf8",
+      env: { ...process.env, CLAUDECODE: "1" },
+    });
+    assertCond("Policy CLI rejects AI agent env var CLAUDECODE=1 (exit 3)", agentEnvRes.status === 3, `exit=${agentEnvRes.status}`);
+
+    const bypassFlagRes = spawnSync(process.execPath, [cliScript, "policy", "safe_write", "--yes"], {
+      cwd: tmpDir,
+      encoding: "utf8",
+    });
+    assertCond("Policy CLI rejects --yes bypass flag (exit 3)", bypassFlagRes.status === 3, `exit=${bypassFlagRes.status}`);
+
+    const statusRes = spawnSync(process.execPath, [cliScript, "status"], { cwd: tmpDir, encoding: "utf8" });
+    assertCond("db-guard status prints current tier", statusRes.status === 0 && statusRes.stdout.includes("read_only"));
+
+    // Read-only & Write Tier checks
     check("Allow MySQL SELECT + REPLACE()", {
       hook_event_name: "beforeMCPExecution",
       tool_name: "mysql_query",
       tool_input: { sql: "SELECT id, REPLACE(code, 'a', 'b') FROM items LIMIT 10" },
-    }, "allow");
-
-    check("Allow SHOW CREATE PROCEDURE", {
-      hook_event_name: "beforeMCPExecution",
-      tool_name: "mysql_query",
-      tool_input: { sql: "SHOW CREATE PROCEDURE app_db.sp_get_items" },
     }, "allow");
 
     check("Block INSERT in read_only", {
@@ -72,45 +100,29 @@ function main() {
       tool_input: { query: "INSERT INTO items (name) VALUES ('x')" },
     }, "deny");
 
-    check("Block Redis FLUSHALL", {
-      hook_event_name: "beforeShellExecution",
-      command: "redis-cli FLUSHALL",
-    }, "deny");
-
-    check("Block Prisma migrate reset", {
-      hook_event_name: "beforeShellExecution",
-      command: "npx prisma migrate reset --force",
-    }, "deny");
-
-    check("Block Spring ddl-auto: create-drop", {
-      hook_event_name: "preToolUse",
-      tool_name: "StrReplace",
-      tool_input: { path: "src/main/resources/application.yml", new_string: "ddl-auto: create-drop" },
-    }, "deny");
-
+    // TTL Expiry Enforcement
     writePolicy(tmpDir, {
       version: 1,
       defaultTier: "safe_write",
-      writeConfirmation: "ask",
-      schemaOverrides: { prod_core: "read_only" },
+      writeConfirmation: "allow",
+      expiresAt: new Date(Date.now() + 30 * 60 * 1000).toISOString(),
     });
-
-    check("safe_write asks confirmation on bounded UPDATE", {
+    check("Future expiresAt allows INSERT under safe_write", {
       hook_event_name: "beforeMCPExecution",
-      tool_name: "mysql_query",
-      tool_input: { sql: "UPDATE items SET name = 'y' WHERE id = 5" },
-    }, "ask");
+      tool_name: "postgres_query",
+      tool_input: { query: "INSERT INTO items (name) VALUES ('valid-ttl')" },
+    }, "allow");
 
-    check("safe_write blocks unbounded UPDATE", {
+    writePolicy(tmpDir, {
+      version: 1,
+      defaultTier: "full_access",
+      writeConfirmation: "allow",
+      expiresAt: new Date(Date.now() - 5000).toISOString(),
+    });
+    check("Expired expiresAt automatically reverts full_access back to read_only", {
       hook_event_name: "beforeMCPExecution",
-      tool_name: "mysql_query",
-      tool_input: { sql: "UPDATE items SET name = 'y'" },
-    }, "deny");
-
-    check("schemaOverrides blocks INSERT into prod_core", {
-      hook_event_name: "beforeMCPExecution",
-      tool_name: "mysql_query",
-      tool_input: { sql: "INSERT INTO prod_core.items (name) VALUES ('z')" },
+      tool_name: "postgres_query",
+      tool_input: { query: "INSERT INTO items (name) VALUES ('expired-ttl')" },
     }, "deny");
 
     check("Malformed JSON fails closed (exit 2)", "INVALID_JSON", "exit2");

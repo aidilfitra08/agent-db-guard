@@ -4,6 +4,7 @@
   "defaultTier": "read_only",
   "defaultSchema": "",
   "writeConfirmation": "ask",
+  "expiresAt": null,
   "schemaOverrides": {},
   "allowedReadOnlyProcedures": [],
   "allowDestructiveOrmResetInFullAccess": false,

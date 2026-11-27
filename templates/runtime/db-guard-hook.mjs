@@ -72,9 +72,18 @@ function loadPolicy(cwd) {
     deny(`Invalid JSON in policy file (${err.message}). Failing closed.`);
   }
 
-  const defaultTier = String(parsed.defaultTier || "read_only");
+  let defaultTier = String(parsed.defaultTier || "read_only");
   if (!(defaultTier in TIER_RANK)) {
     deny(`Invalid defaultTier "${defaultTier}". Must be one of: ${Object.keys(TIER_RANK).join(", ")}.`);
+  }
+
+  let isExpired = false;
+  if (parsed.expiresAt) {
+    const expMs = Date.parse(parsed.expiresAt);
+    if (Number.isNaN(expMs) || Date.now() >= expMs) {
+      isExpired = true;
+      defaultTier = "read_only";
+    }
   }
 
   const rawOverrides = parsed.schemaOverrides && typeof parsed.schemaOverrides === "object" ? parsed.schemaOverrides : {};
@@ -84,7 +93,7 @@ function loadPolicy(cwd) {
     if (!(t in TIER_RANK)) {
       deny(`Invalid tier "${t}" for schema "${schema}" in policy.json.`);
     }
-    schemaOverrides[schema.toLowerCase()] = t;
+    schemaOverrides[schema.toLowerCase()] = isExpired ? "read_only" : t;
   }
 
   return {
@@ -158,6 +167,8 @@ function checkShellAntiTamper(command) {
     /\.db-guard\/policy\.json/i,
     /\.cursor\/db-policy\.json/i,
     /(^|[\s"'/])db-policy\.json\b/i,
+    /(^|[\s"'/])policy-cli\.mjs\b/i,
+    /\bdb-guard\s+(policy|unlock|lock)\b/i,
     /\.cursor\/hooks\.json/i,
     /\.cursor\/hooks\//i,
     /(^|[\s"'/])db-guard-hook\.mjs\b/i,

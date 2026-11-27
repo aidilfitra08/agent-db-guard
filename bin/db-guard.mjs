@@ -4,6 +4,7 @@ import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { installGuardrail } from "../src/installer.mjs";
+import { lockPolicyNow, printPolicyStatus, runInteractivePolicyWizard } from "../templates/runtime/policy-cli.mjs";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -20,13 +21,16 @@ agent-db-guard v${getVersion()} — Multi-Database Safety Guardrails for AI Codi
 
 Usage:
   db-guard init [target-dir] [--mcp mysql|postgres|sqlite|mssql|mongodb]
+  db-guard status
+  db-guard policy [read_only|safe_write|dml_with_where|full_access] [--ttl 30m|2h|none] [--schema db=tier]
+  db-guard lock
   db-guard query "<SQL_OR_NOSQL_QUERY>" [--profile <name>] [--max-rows <n>]
   db-guard --version
   db-guard help
 `);
 }
 
-function main() {
+async function main() {
   const args = process.argv.slice(2);
   const cmd = args[0] || "help";
 
@@ -50,6 +54,21 @@ function main() {
     return;
   }
 
+  if (cmd === "status") {
+    printPolicyStatus(process.cwd());
+    return;
+  }
+
+  if (cmd === "lock") {
+    lockPolicyNow(process.cwd());
+    return;
+  }
+
+  if (cmd === "policy" || cmd === "unlock") {
+    await runInteractivePolicyWizard(args, process.cwd());
+    return;
+  }
+
   if (cmd === "query") {
     const runner = fs.existsSync(path.join(process.cwd(), ".db-guard", "db-query.mjs"))
       ? path.join(process.cwd(), ".db-guard", "db-query.mjs")
@@ -63,4 +82,7 @@ function main() {
   process.exit(1);
 }
 
-main();
+main().catch((err) => {
+  console.error(`Error: ${err.message}`);
+  process.exit(1);
+});

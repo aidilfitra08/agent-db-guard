@@ -59,7 +59,7 @@ export function installGuardrail({ targetDir, mcpEngine = null }) {
 
   // 1. Copy core runtime scripts into .db-guard/
   const runtimeSrc = path.join(ROOT_DIR, "templates", "runtime");
-  for (const file of ["db-guard-hook.mjs", "db-query.mjs", "ReadOnlyQuery.java", "connections.example.json"]) {
+  for (const file of ["db-guard-hook.mjs", "db-query.mjs", "policy-cli.mjs", "ReadOnlyQuery.java", "connections.example.json"]) {
     fs.copyFileSync(path.join(runtimeSrc, file), path.join(dbGuardDir, file));
     console.log(`  [runtime] .db-guard/${file}`);
   }
