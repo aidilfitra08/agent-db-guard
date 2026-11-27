@@ -1,0 +1,5 @@
+# Require maintainer review on all files, especially security-critical hook & policy logic
+* @aidilfitra08
+/templates/runtime/ @aidilfitra08
+/src/ @aidilfitra08
+/.github/ @aidilfitra08

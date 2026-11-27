@@ -1,0 +1,48 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*.*.*"
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    name: Create GitHub Release
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Run guardrail test suite before publishing release
+        run: npm test
+
+      - name: Extract release notes from CHANGELOG.md
+        id: notes
+        shell: bash
+        run: |
+          TAG="${GITHUB_REF_NAME#v}"
+          node -e '
+            const fs = require("fs");
+            const ver = process.argv[1];
+            const md = fs.readFileSync("CHANGELOG.md", "utf8");
+            const escaped = ver.replace(/\./g, "\\.");
+            const re = new RegExp("## \\[" + escaped + "\\][^\\n]*\\n([\\s\\S]*?)(?=\\n## \\[|$)");
+            const m = md.match(re);
+            fs.writeFileSync("release-notes.md", m ? m[1].trim() + "\n" : "Release v" + ver + "\n");
+          ' "$TAG"
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          body_path: release-notes.md
+          generate_release_notes: true

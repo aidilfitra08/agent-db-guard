@@ -1,0 +1,38 @@
+# Changelog
+
+All notable changes to `agent-db-guard` are documented in this file following [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/).
+
+## [1.0.0] - 2026-11-27
+
+### Added
+- Cross-platform GitHub Actions CI matrix (`ubuntu-latest`, `windows-latest`, `macos-latest` on Node.js 20 & 22).
+- Automated GitHub Release workflow triggered on SemVer `v*.*.*` tags.
+- Open-source governance & security documentation (`SECURITY.md`, `CONTRIBUTING.md`, `CODE_OF_CONDUCT.md`, `.github/CODEOWNERS`, issue & PR templates).
+- Complete multi-agent, multi-database, and human-only CLI documentation in `README.md`.
+
+## [0.3.0] - 2026-11-27
+
+### Added
+- Universal multi-agent support via `db-guard init --agents all|<list>`:
+  - **Cursor:** `.cursor/hooks.json`, `.cursor/rules/database-safety.mdc`, `.cursor/skills/db-guardrail/SKILL.md`
+  - **Claude Code:** `.claude/settings.json` (`PreToolUse` hook protocol) & `.claude/skills/db-guardrail/SKILL.md`
+  - **GitHub Copilot:** `.github/hooks/db-guard.json`, `.github/skills/db-guardrail/SKILL.md`, & idempotent `.github/copilot-instructions.md` section
+  - **Gemini CLI:** `.gemini/settings.json` (`BeforeTool` hook protocol) & `.gemini/skills/db-guardrail/SKILL.md`
+  - **Google Antigravity:** `.agent/skills/db-guardrail/SKILL.md` & `.agent/rules/database-safety.md`
+  - **Hermes Agent & OpenAI Codex:** `.agents/skills/db-guardrail/SKILL.md`, optional `--hermes-global` (`~/.hermes/skills/`), & idempotent `AGENTS.md` section
+  - **Windsurf & Cline / Roo Code:** `.windsurf/rules/database-safety.md` & `.clinerules/database-safety.md`
+- Anti-tamper protection extended across all multi-agent hook and settings files.
+
+## [0.2.0] - 2026-11-27
+
+### Added
+- Human-only interactive TTY Policy CLI (`db-guard policy`, `db-guard status`, `db-guard lock`) bound directly to OS console (`CONIN$` / `/dev/tty`) with AI-agent environment rejection and random 4-character confirmation codes.
+- Auto-expiring temporary permission elevation (`--ttl 15m|30m|2h` / `expiresAt` in `.db-guard/policy.json`) that automatically reverts effective permissions back to `read_only` upon expiration.
+
+## [0.1.0] - 2026-11-27
+
+### Added
+- Core 4-tier database policy engine (`read_only`, `safe_write`, `dml_with_where`, `full_access`) with per-schema overrides (`schemaOverrides`) and `ask`/`allow` write confirmation.
+- Session-enforced multi-database query runner (`.db-guard/db-query.mjs` + `ReadOnlyQuery.java` JDBC fallback) supporting MySQL/MariaDB, PostgreSQL, SQLite, SQL Server, Oracle, MongoDB, and Redis without requiring DBA role creation.
+- Cross-framework ORM & config wipe protection across Spring/Hibernate, Quarkus, Prisma, Drizzle, TypeORM, Sequelize, Knex, Django, Alembic, SQLx, Diesel, SeaORM, Goose, Atlas, Laravel, Rails, EF Core, Flyway, and Liquibase.
+- Ready-to-run DBA least-privilege user scripts (`dba-scripts/`) and read-only MCP templates (`mcp-templates/`).
