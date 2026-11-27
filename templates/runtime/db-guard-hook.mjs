@@ -1,10 +1,14 @@
 #!/usr/bin/env node
 /**
- * agent-db-guard — Deterministic Pre-Tool Hook Enforcer (v0.1.0)
+ * agent-db-guard — Universal Multi-Agent Pre-Tool Hook Enforcer (v0.3.0)
  *
- * Self-contained zero-dependency Node.js hook installed into target repositories.
- * Enforces .db-guard/policy.json (or legacy .cursor/db-policy.json) across SQL, NoSQL,
- * and ORM/migration CLIs while locking all guardrail files against AI modification.
+ * Speaks the native hook protocols of:
+ *   - Cursor        (beforeShellExecution, beforeMCPExecution, preToolUse)
+ *   - Claude Code   (PreToolUse: Bash, Edit, Write, MultiEdit, NotebookEdit, mcp__*)
+ *   - GitHub Copilot (.github/hooks PreToolUse: bash, powershell, edit, create, MCP)
+ *   - Gemini CLI & Antigravity (BeforeTool: run_shell_command, write_file, replace, MCP)
+ *
+ * Self-contained zero-dependency Node.js script.
  */
 import fs from "node:fs";
 import path from "node:path";
@@ -16,33 +20,65 @@ const TIER_RANK = {
   full_access: 3,
 };
 
-function respond(permission, userMessage, agentMessage) {
-  const out = { permission };
-  if (userMessage) out.user_message = userMessage;
-  if (agentMessage) out.agent_message = agentMessage;
+function detectProtocol(payload, argv) {
+  const flagIdx = argv.indexOf("--agent");
+  if (flagIdx !== -1 && argv[flagIdx + 1]) {
+    return argv[flagIdx + 1].toLowerCase();
+  }
+  const ev = String(payload.hook_event_name || payload.event || "");
+  if (ev === "PreToolUse") return "claude";
+  if (ev === "BeforeTool") return "gemini";
+  if ("toolName" in payload || "toolArgs" in payload) return "copilot";
+  return "cursor";
+}
+
+function sendDecision(protocol, decision, reason) {
+  if (protocol === "claude") {
+    const out = {
+      hookSpecificOutput: {
+        hookEventName: "PreToolUse",
+        permissionDecision: decision,
+        ...(reason ? { permissionDecisionReason: `DB Guardrail: ${reason}` } : {}),
+      },
+    };
+    process.stdout.write(JSON.stringify(out) + "\n");
+    process.exit(0);
+  }
+
+  if (protocol === "copilot") {
+    const out = {
+      permissionDecision: decision,
+      ...(reason ? { permissionDecisionReason: `DB Guardrail: ${reason}` } : {}),
+    };
+    process.stdout.write(JSON.stringify(out) + "\n");
+    process.exit(0);
+  }
+
+  if (protocol === "gemini" || protocol === "antigravity") {
+    const out = {
+      decision,
+      ...(reason ? { reason: `DB Guardrail: ${reason}` } : {}),
+    };
+    process.stdout.write(JSON.stringify(out) + "\n");
+    process.exit(0);
+  }
+
+  // Default: Cursor protocol
+  const out = { permission: decision };
+  if (decision === "deny") {
+    out.user_message = `DB Guardrail blocked action: ${reason}`;
+    out.agent_message = `DB Guardrail denied this action (${reason}). Access is controlled exclusively by the human user via .db-guard/policy.json.`;
+  } else if (decision === "ask") {
+    out.user_message = `DB Guardrail: ${reason} — approve this database write operation?`;
+    out.agent_message = `DB Guardrail requires user confirmation for this write operation (${reason}).`;
+  }
   process.stdout.write(JSON.stringify(out) + "\n");
   process.exit(0);
 }
 
-function allow() {
-  respond("allow");
-}
-
-function deny(reason) {
-  respond(
-    "deny",
-    `DB Guardrail blocked action: ${reason}`,
-    `DB Guardrail denied this action (${reason}). Access is controlled exclusively by the human user via .db-guard/policy.json.`
-  );
-}
-
-function ask(reason) {
-  respond(
-    "ask",
-    `DB Guardrail: ${reason} — approve this database write operation?`,
-    `DB Guardrail requires user confirmation for this write operation (${reason}).`
-  );
-}
+// ============================================================================
+// 1. Policy Loading (.db-guard/policy.json with TTL Auto-Expiry)
+// ============================================================================
 
 function resolvePolicyPath(cwd) {
   const canonical = path.join(cwd, ".db-guard", "policy.json");
@@ -52,7 +88,7 @@ function resolvePolicyPath(cwd) {
   return null;
 }
 
-function loadPolicy(cwd) {
+function loadPolicy(cwd, protocol) {
   const policyPath = resolvePolicyPath(cwd);
   if (!policyPath) {
     return {
@@ -69,12 +105,12 @@ function loadPolicy(cwd) {
   try {
     parsed = JSON.parse(fs.readFileSync(policyPath, "utf8"));
   } catch (err) {
-    deny(`Invalid JSON in policy file (${err.message}). Failing closed.`);
+    sendDecision(protocol, "deny", `Invalid JSON in policy.json (${err.message}). Failing closed.`);
   }
 
   let defaultTier = String(parsed.defaultTier || "read_only");
   if (!(defaultTier in TIER_RANK)) {
-    deny(`Invalid defaultTier "${defaultTier}". Must be one of: ${Object.keys(TIER_RANK).join(", ")}.`);
+    sendDecision(protocol, "deny", `Invalid defaultTier "${defaultTier}" in policy.json.`);
   }
 
   let isExpired = false;
@@ -91,7 +127,7 @@ function loadPolicy(cwd) {
   for (const [schema, tier] of Object.entries(rawOverrides)) {
     const t = String(tier);
     if (!(t in TIER_RANK)) {
-      deny(`Invalid tier "${t}" for schema "${schema}" in policy.json.`);
+      sendDecision(protocol, "deny", `Invalid tier "${t}" for schema "${schema}" in policy.json.`);
     }
     schemaOverrides[schema.toLowerCase()] = isExpired ? "read_only" : t;
   }
@@ -112,6 +148,10 @@ function minTier(a, b) {
   return TIER_RANK[a] <= TIER_RANK[b] ? a : b;
 }
 
+// ============================================================================
+// 2. Multi-Agent Anti-Tamper Protection
+// ============================================================================
+
 function isProtectedGuardrailPath(rawPath, cwd) {
   if (!rawPath || typeof rawPath !== "string") return false;
   const resolved = path.resolve(cwd, rawPath).replace(/\\/g, "/").toLowerCase();
@@ -123,21 +163,31 @@ function isProtectedGuardrailPath(rawPath, cwd) {
     "/.cursor/hooks.json",
     "/.cursor/mcp.json",
     "/.cursor/rules/database-safety.mdc",
+    "/.claude/settings.json",
+    "/.claude/settings.local.json",
+    "/.mcp.json",
+    "/.gemini/settings.json",
+    "/.github/hooks/db-guard.json",
+    "/.agent/rules/database-safety.md",
+    "/.windsurf/rules/database-safety.md",
+    "/.clinerules/database-safety.md",
   ];
   for (const s of exactSuffixes) {
     if (resolved.endsWith(s) || normRaw.endsWith(s.slice(1))) return true;
   }
 
-  if (
-    resolved.includes("/.db-guard/") ||
-    normRaw.startsWith(".db-guard/") ||
-    resolved.includes("/.cursor/hooks/") ||
-    normRaw.includes(".cursor/hooks/") ||
-    resolved.includes("/.cursor/skills/db-guardrail/") ||
-    normRaw.includes(".cursor/skills/db-guardrail/")
-  ) {
-    // Allow connections.example.json inspection, block any edits to .db-guard/*
-    return true;
+  const protectedDirs = [
+    "/.db-guard/",
+    "/.cursor/hooks/",
+    "/.cursor/skills/db-guardrail/",
+    "/.claude/skills/db-guardrail/",
+    "/.github/skills/db-guardrail/",
+    "/.gemini/skills/db-guardrail/",
+    "/.agent/skills/db-guardrail/",
+    "/.agents/skills/db-guardrail/",
+  ];
+  for (const dir of protectedDirs) {
+    if (resolved.includes(dir) || normRaw.includes(dir.slice(1))) return true;
   }
   return false;
 }
@@ -146,7 +196,7 @@ function extractFilePathsFromToolInput(toolInput) {
   const paths = [];
   if (!toolInput || typeof toolInput !== "object") return paths;
   for (const [k, v] of Object.entries(toolInput)) {
-    if (typeof v === "string" && /^(path|file_path|filepath|target_file|source|destination|dest|old_path|new_path)$/i.test(k)) {
+    if (typeof v === "string" && /^(path|file_path|filepath|target_file|notebook_path|source|destination|dest|old_path|new_path)$/i.test(k)) {
       paths.push(v);
     } else if (Array.isArray(v)) {
       for (const item of v) {
@@ -171,17 +221,21 @@ function checkShellAntiTamper(command) {
     /\bdb-guard\s+(policy|unlock|lock)\b/i,
     /\.cursor\/hooks\.json/i,
     /\.cursor\/hooks\//i,
+    /\.claude\/settings(\.local)?\.json/i,
+    /\.gemini\/settings\.json/i,
+    /\.github\/hooks\/db-guard\.json/i,
     /(^|[\s"'/])db-guard-hook\.mjs\b/i,
     /\.cursor\/mcp\.json/i,
-    /database-safety\.mdc/i,
+    /(^|[\s"'/])\.mcp\.json\b/i,
+    /database-safety\.(mdc|md)/i,
   ];
   for (const pat of strictTokens) {
     if (pat.test(norm)) {
-      return "Guardrail configuration (policy.json, hooks, mcp.json) is human-only and cannot be accessed or modified via shell.";
+      return "Guardrail configuration (policy.json, agent hooks, mcp.json) is human-only and cannot be accessed or modified via shell.";
     }
   }
 
-  if (/(\.db-guard\/|\.cursor\/skills\/db-guardrail)/i.test(norm)) {
+  if (/(\.db-guard\/|skills\/db-guardrail)/i.test(norm)) {
     const writeIndicators = [
       /[>]{1,2}/,
       /\b(Set-Content|Add-Content|Out-File|Clear-Content|Remove-Item|Copy-Item|Move-Item|Rename-Item|New-Item)\b/i,
@@ -190,14 +244,16 @@ function checkShellAntiTamper(command) {
       /\bopen\s*\([^)]*['"][wa+]['"]/i,
     ];
     for (const w of writeIndicators) {
-      if (w.test(norm)) {
-        return "Modifying or deleting .db-guard runtime scripts via shell is forbidden.";
-      }
+      if (w.test(norm)) return "Modifying or deleting .db-guard runtime scripts via shell is forbidden.";
     }
   }
 
   return null;
 }
+
+// ============================================================================
+// 3. Multi-Database SQL, NoSQL & ORM Evaluation Engine
+// ============================================================================
 
 function stripSqlCommentsAndLiterals(sql) {
   return sql
@@ -222,7 +278,6 @@ function extractReferencedSchemas(rawSql, policy) {
     const s = (m[1] || m[2] || m[3] || m[4] || "").toLowerCase();
     if (s && s !== "information_schema" && s !== "pg_catalog" && s !== "sys") schemas.add(s);
   }
-
   const showIn = /\bSHOW\s+[\w\s]+\s+(?:FROM|IN)\s+(?:`([^`]+)`|"([^"]+)"|\[([^\]]+)\]|([a-zA-Z0-9_-]+))/gi;
   while ((m = showIn.exec(cleaned)) !== null) {
     const s = (m[1] || m[2] || m[3] || m[4] || "").toLowerCase();
@@ -259,9 +314,7 @@ function evaluateQuery(rawQuery, policy) {
   if (typeof rawQuery !== "string" || !rawQuery.trim()) {
     return { status: "deny", reason: "Empty database query is not permitted." };
   }
-  if (/^\s*db\s*\./.test(rawQuery)) {
-    return evaluateMongoExpression(rawQuery, policy);
-  }
+  if (/^\s*db\s*\./.test(rawQuery)) return evaluateMongoExpression(rawQuery, policy);
 
   const effectiveTier = extractReferencedSchemas(rawQuery, policy);
   const effectiveRank = TIER_RANK[effectiveTier];
@@ -466,9 +519,7 @@ function checkDestructiveOrmCli(segment, policy) {
     { pat: /\baws\s+dynamodb\s+delete-table\b/i, msg: "Blocked AWS DynamoDB delete-table." },
     { pat: /ddl-auto\s*[:=]\s*['"]?(create|create-drop)['"]?/i, msg: "Blocked passing Hibernate ddl-auto=create/create-drop via CLI." },
   ];
-  for (const { pat, msg } of patterns) {
-    if (pat.test(segment)) return msg;
-  }
+  for (const { pat, msg } of patterns) if (pat.test(segment)) return msg;
   return null;
 }
 
@@ -529,8 +580,7 @@ function evaluateShellCommand(command, policy) {
   return needsAsk ? { status: "ask", reason: askReason } : { status: "allow" };
 }
 
-function checkConfigFileEdit(toolName, toolInput, cwd, policy) {
-  if (!/(Write|Edit|StrReplace|MultiEdit|Delete|NotebookEdit)/i.test(toolName || "")) return null;
+function checkConfigFileEdit(toolInput, cwd, policy) {
   let parsed = toolInput;
   if (typeof toolInput === "string") {
     try { parsed = JSON.parse(toolInput); } catch { return null; }
@@ -547,7 +597,9 @@ function checkConfigFileEdit(toolName, toolInput, cwd, policy) {
   if (policy.defaultTier === "full_access" && policy.allowDestructiveOrmResetInFullAccess) return null;
 
   const filePath = String(targetPaths[0] || "");
-  const content = [parsed.contents, parsed.new_string, parsed.content].filter((v) => typeof v === "string").join("\n");
+  const content = [parsed.contents, parsed.new_string, parsed.content, parsed.file_text, parsed.replacement]
+    .filter((v) => typeof v === "string")
+    .join("\n");
   if (!content) return null;
 
   if (/application[^\\/]*\.(ya?ml|properties)$/i.test(filePath)) {
@@ -568,24 +620,6 @@ function checkConfigFileEdit(toolName, toolInput, cwd, policy) {
   return null;
 }
 
-function extractMcpQueries(input) {
-  const queries = [];
-  if (typeof input === "string") {
-    try { return extractMcpQueries(JSON.parse(input)); } catch { return [input]; }
-  }
-  if (input && typeof input === "object") {
-    for (const [k, v] of Object.entries(input)) {
-      if (typeof valIsQueryKey(k, v)) queries.push(v);
-      else if (v && typeof v === "object") queries.push(...extractMcpQueries(v));
-    }
-  }
-  return queries;
-}
-
-function valIsQueryKey(k, v) {
-  return typeof v === "string" && /^(sql|query|statement|command|cypher|cql|pipeline|script)$/i.test(k);
-}
-
 function collectMcpQueries(input) {
   const out = [];
   if (typeof input === "string") {
@@ -593,7 +627,7 @@ function collectMcpQueries(input) {
   }
   if (input && typeof input === "object") {
     for (const [k, v] of Object.entries(input)) {
-      if (valIsQueryKey(k, v)) out.push(v);
+      if (typeof v === "string" && /^(sql|query|statement|command|cypher|cql|pipeline|script)$/i.test(k)) out.push(v);
       else if (v && typeof v === "object") out.push(...collectMcpQueries(v));
     }
   }
@@ -634,34 +668,73 @@ function evaluateMcpCall(toolName, toolInput, policy) {
   return needsAsk ? { status: "ask", reason: askReason } : { status: "allow" };
 }
 
+// ============================================================================
+// Universal Dispatcher Across All Agent Hook Formats
+// ============================================================================
+
+function normalizeToolCall(payload) {
+  const event = String(payload.hook_event_name || payload.event || "");
+  const rawName = String(payload.tool_name || payload.toolName || "");
+  let input = payload.tool_input ?? payload.toolArgs ?? {};
+  if (typeof input === "string") {
+    try { input = JSON.parse(input); } catch { input = { command: input }; }
+  }
+
+  // Classify into "shell" | "file_edit" | "mcp" | "other"
+  if (
+    event === "beforeShellExecution" ||
+    /^(Shell|Bash|bash|powershell|run_shell_command|execute_command|terminal)$/i.test(rawName)
+  ) {
+    const command = payload.command ?? input.command ?? input.cmd ?? "";
+    return { kind: "shell", toolName: rawName, command, input };
+  }
+
+  if (
+    event === "beforeMCPExecution" ||
+    /^MCP:/i.test(rawName) ||
+    /^mcp__/i.test(rawName)
+  ) {
+    return { kind: "mcp", toolName: rawName, input };
+  }
+
+  if (/^(Write|Edit|StrReplace|MultiEdit|Delete|NotebookEdit|write_file|replace|edit|create|create_file|delete_file|patch)$/i.test(rawName)) {
+    return { kind: "file_edit", toolName: rawName, input };
+  }
+
+  // In Gemini/Copilot, MCP tools sometimes appear directly as e.g. "postgres_query" or "mysql_query"
+  if (/(mysql|postgres|pgsql|sqlite|mssql|sqlserver|oracle|mongo|redis|clickhouse|duckdb|neo4j|cassandra|dynamo|sql|db_query)/i.test(rawName)) {
+    return { kind: "mcp", toolName: rawName, input };
+  }
+
+  return { kind: "other", toolName: rawName, input };
+}
+
 function main() {
   const raw = fs.readFileSync(0, "utf8");
   const payload = JSON.parse(raw);
+  const protocol = detectProtocol(payload, process.argv.slice(2));
   const cwd = payload.workspace_roots?.[0] || payload.cwd || process.cwd();
-  const policy = loadPolicy(cwd);
-  const event = payload.hook_event_name || "";
+  const policy = loadPolicy(cwd, protocol);
 
-  if (event === "beforeShellExecution" || (event === "preToolUse" && /Shell/i.test(payload.tool_name || ""))) {
-    const cmd = payload.command ?? payload.tool_input?.command ?? "";
-    const res = evaluateShellCommand(cmd, policy);
-    if (res.status === "deny") deny(res.reason);
-    if (res.status === "ask") ask(res.reason);
-    allow();
+  const call = normalizeToolCall(payload);
+
+  if (call.kind === "shell") {
+    const res = evaluateShellCommand(call.command, policy);
+    sendDecision(protocol, res.status, res.reason);
   }
 
-  if (event === "beforeMCPExecution" || (event === "preToolUse" && /^MCP:/i.test(payload.tool_name || ""))) {
-    const res = evaluateMcpCall(payload.tool_name, payload.tool_input, policy);
-    if (res.status === "deny") deny(res.reason);
-    if (res.status === "ask") ask(res.reason);
-    allow();
+  if (call.kind === "mcp") {
+    const res = evaluateMcpCall(call.toolName, call.input, policy);
+    sendDecision(protocol, res.status, res.reason);
   }
 
-  if (event === "preToolUse") {
-    const configErr = checkConfigFileEdit(payload.tool_name, payload.tool_input, cwd, policy);
-    if (configErr) deny(configErr);
+  if (call.kind === "file_edit") {
+    const err = checkConfigFileEdit(call.input, cwd, policy);
+    if (err) sendDecision(protocol, "deny", err);
+    sendDecision(protocol, "allow");
   }
 
-  allow();
+  sendDecision(protocol, "allow");
 }
 
 try {

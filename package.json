@@ -1,7 +1,7 @@
 {
   "name": "agent-db-guard",
-  "version": "0.2.0",
-  "description": "Tamper-proof multi-database safety guardrails and session-enforced read-only query runner for AI coding agents.",
+  "version": "0.3.0",
+  "description": "Universal multi-agent database safety guardrails (Cursor, Claude Code, GitHub Copilot, Gemini CLI, Antigravity, Hermes, Codex) and session-enforced read-only query runner.",
   "type": "module",
   "bin": {
     "db-guard": "./bin/db-guard.mjs"

@@ -3,7 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { installGuardrail } from "../src/installer.mjs";
+import { installGuardrail, SUPPORTED_AGENTS } from "../src/installer.mjs";
 import { lockPolicyNow, printPolicyStatus, runInteractivePolicyWizard } from "../templates/runtime/policy-cli.mjs";
 
 const __filename = fileURLToPath(import.meta.url);
@@ -17,10 +17,10 @@ function getVersion() {
 
 function printHelp() {
   console.log(`
-agent-db-guard v${getVersion()} — Multi-Database Safety Guardrails for AI Coding Agents
+agent-db-guard v${getVersion()} — Universal Multi-Agent Database Safety Guardrails
 
 Usage:
-  db-guard init [target-dir] [--mcp mysql|postgres|sqlite|mssql|mongodb]
+  db-guard init [target-dir] [--agents all|${SUPPORTED_AGENTS.join(",")}] [--mcp mysql|postgres|sqlite|mssql|mongodb] [--hermes-global]
   db-guard status
   db-guard policy [read_only|safe_write|dml_with_where|full_access] [--ttl 30m|2h|none] [--schema db=tier]
   db-guard lock
@@ -46,11 +46,16 @@ async function main() {
   if (cmd === "init" || cmd === "install") {
     let targetDir = process.cwd();
     let mcpEngine = null;
+    let agents = "all";
+    let hermesGlobal = false;
+
     for (let i = 1; i < args.length; i++) {
       if (args[i] === "--mcp" && i + 1 < args.length) mcpEngine = args[++i].toLowerCase();
+      else if (args[i] === "--agents" && i + 1 < args.length) agents = args[++i];
+      else if (args[i] === "--hermes-global") hermesGlobal = true;
       else if (!args[i].startsWith("-")) targetDir = args[i];
     }
-    installGuardrail({ targetDir, mcpEngine });
+    installGuardrail({ targetDir, mcpEngine, agents, hermesGlobal });
     return;
   }
 

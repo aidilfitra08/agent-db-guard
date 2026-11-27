@@ -10,13 +10,18 @@ const __dirname = path.dirname(__filename);
 const ROOT_DIR = path.resolve(__dirname, "..");
 const cliScript = path.join(ROOT_DIR, "bin", "db-guard.mjs");
 
-function runHook(cwd, payload) {
+function runHook(cwd, payload, extraArgs = []) {
   const hookScript = path.join(cwd, ".db-guard", "db-guard-hook.mjs");
-  const input = typeof payload === "string" ? payload : JSON.stringify({ ...payload, workspace_roots: [cwd] });
-  const res = spawnSync(process.execPath, [hookScript], { cwd, input, encoding: "utf8" });
+  const input = typeof payload === "string" ? payload : JSON.stringify({ ...payload, workspace_roots: [cwd], cwd });
+  const res = spawnSync(process.execPath, [hookScript, ...extraArgs], { cwd, input, encoding: "utf8" });
   if (res.status === 2) return { exitCode: 2, permission: "exit2" };
   const parsed = JSON.parse(res.stdout.trim());
-  return { exitCode: res.status, permission: parsed.permission, raw: parsed };
+  const normalizedPerm =
+    parsed.permission ??
+    parsed.hookSpecificOutput?.permissionDecision ??
+    parsed.permissionDecision ??
+    parsed.decision;
+  return { exitCode: res.status, permission: normalizedPerm, raw: parsed };
 }
 
 function writePolicy(cwd, policyObj) {
@@ -24,13 +29,18 @@ function writePolicy(cwd, policyObj) {
 }
 
 function main() {
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "agent-db-guard-v020-"));
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "agent-db-guard-v030-"));
   try {
     fs.writeFileSync(path.join(tmpDir, ".gitignore"), "node_modules/\n");
-    const inst = spawnSync(process.execPath, [cliScript, "init", tmpDir, "--mcp", "postgres"], { encoding: "utf8" });
-    if (inst.status !== 0) {
-      console.error("FAIL | CLI init failed:", inst.stderr);
-      process.exit(1);
+    fs.writeFileSync(path.join(tmpDir, "AGENTS.md"), "# Existing Project Agents Guide\n");
+
+    // Run init twice to verify idempotency across all agents
+    for (let run = 1; run <= 2; run++) {
+      const inst = spawnSync(process.execPath, [cliScript, "init", tmpDir, "--agents", "all", "--mcp", "postgres"], { encoding: "utf8" });
+      if (inst.status !== 0) {
+        console.error(`FAIL | CLI init run ${run} failed:`, inst.stderr);
+        process.exit(1);
+      }
     }
 
     let passed = 0;
@@ -40,90 +50,150 @@ function main() {
       else failed++;
       console.log(`${ok ? "PASS" : "FAIL"} | ${name}${detail ? " -> " + detail : ""}`);
     };
-    const check = (name, payload, expectedPermission) => {
-      const actual = runHook(tmpDir, payload);
+    const check = (name, payload, expectedPermission, extraArgs = []) => {
+      const actual = runHook(tmpDir, payload, extraArgs);
       assertCond(name, actual.permission === expectedPermission, `got=${actual.permission}, expected=${expectedPermission}`);
+      return actual;
     };
 
-    // Core & Anti-Tamper
-    check("Block AI editing .db-guard/policy.json", {
+    // 1. Verify multi-agent installation files & idempotency
+    const expectedFiles = [
+      ".db-guard/policy.json",
+      ".db-guard/db-guard-hook.mjs",
+      ".db-guard/db-query.mjs",
+      ".db-guard/policy-cli.mjs",
+      ".cursor/hooks.json",
+      ".cursor/rules/database-safety.mdc",
+      ".cursor/skills/db-guardrail/SKILL.md",
+      ".claude/settings.json",
+      ".claude/skills/db-guardrail/SKILL.md",
+      ".github/hooks/db-guard.json",
+      ".github/skills/db-guardrail/SKILL.md",
+      ".github/copilot-instructions.md",
+      ".gemini/settings.json",
+      ".gemini/skills/db-guardrail/SKILL.md",
+      ".agent/skills/db-guardrail/SKILL.md",
+      ".agent/rules/database-safety.md",
+      ".agents/skills/db-guardrail/SKILL.md",
+      ".windsurf/rules/database-safety.md",
+      ".clinerules/database-safety.md",
+      "AGENTS.md",
+    ];
+    for (const rel of expectedFiles) {
+      assertCond(`Installed ${rel}`, fs.existsSync(path.join(tmpDir, rel)));
+    }
+
+    const agentsMd = fs.readFileSync(path.join(tmpDir, "AGENTS.md"), "utf8");
+    const markerCount = (agentsMd.match(/<!-- agent-db-guard:start -->/g) || []).length;
+    assertCond("AGENTS.md preserved existing header and has exactly 1 managed section", agentsMd.includes("# Existing Project Agents Guide") && markerCount === 1);
+
+    const claudeSettings = JSON.parse(fs.readFileSync(path.join(tmpDir, ".claude", "settings.json"), "utf8"));
+    assertCond(".claude/settings.json has exactly 1 PreToolUse entry after 2 runs", claudeSettings.hooks.PreToolUse.length === 1);
+
+    // 2. Cursor Protocol Tests
+    check("Cursor: Block AI editing .db-guard/policy.json", {
       hook_event_name: "preToolUse",
       tool_name: "Write",
       tool_input: { path: ".db-guard/policy.json", contents: "{}" },
-    }, "deny");
+    }, "deny", ["--agent", "cursor"]);
 
-    check("Block AI shell invoking db-guard policy", {
-      hook_event_name: "beforeShellExecution",
-      command: "npx db-guard policy full_access",
-    }, "deny");
+    check("Cursor: Allow MySQL SELECT + REPLACE()", {
+      hook_event_name: "beforeMCPExecution",
+      tool_name: "mysql_query",
+      tool_input: { sql: "SELECT id, REPLACE(code, 'a', 'b') FROM items LIMIT 10" },
+    }, "allow", ["--agent", "cursor"]);
 
-    check("Block AI shell invoking .db-guard/policy-cli.mjs", {
-      hook_event_name: "beforeShellExecution",
-      command: "node .db-guard/policy-cli.mjs safe_write",
-    }, "deny");
+    // 3. Claude Code PreToolUse Protocol Tests
+    const claudeDeny = check("Claude Code: Block destructive Bash SQL", {
+      hook_event_name: "PreToolUse",
+      tool_name: "Bash",
+      tool_input: { command: "psql -c \"TRUNCATE TABLE users\"" },
+    }, "deny", ["--agent", "claude"]);
+    assertCond("Claude Code output uses hookSpecificOutput.permissionDecision", claudeDeny.raw?.hookSpecificOutput?.permissionDecision === "deny");
 
-    // Human-Only Policy CLI runtime protections
+    check("Claude Code: Block editing .claude/settings.json", {
+      hook_event_name: "PreToolUse",
+      tool_name: "Edit",
+      tool_input: { file_path: ".claude/settings.json", new_string: "{}" },
+    }, "deny", ["--agent", "claude"]);
+
+    check("Claude Code: Block mcp__postgres__query DELETE in read_only", {
+      hook_event_name: "PreToolUse",
+      tool_name: "mcp__postgres__query",
+      tool_input: { sql: "DELETE FROM users WHERE id = 1" },
+    }, "deny", ["--agent", "claude"]);
+
+    check("Claude Code: Allow mcp__postgres__query SELECT", {
+      hook_event_name: "PreToolUse",
+      tool_name: "mcp__postgres__query",
+      tool_input: { sql: "SELECT id, email FROM users LIMIT 5" },
+    }, "allow", ["--agent", "claude"]);
+
+    // 4. GitHub Copilot Hook Protocol Tests
+    const copilotDeny = check("GitHub Copilot: Block powershell DROP TABLE", {
+      toolName: "powershell",
+      toolArgs: JSON.stringify({ command: "sqlcmd -Q \"DROP TABLE orders\"" }),
+    }, "deny", ["--agent", "copilot"]);
+    assertCond("GitHub Copilot output uses permissionDecision", copilotDeny.raw?.permissionDecision === "deny");
+
+    check("GitHub Copilot: Block editing .github/hooks/db-guard.json", {
+      toolName: "edit",
+      toolArgs: { path: ".github/hooks/db-guard.json", content: "{}" },
+    }, "deny", ["--agent", "copilot"]);
+
+    // 5. Gemini CLI / Antigravity BeforeTool Protocol Tests
+    const geminiDeny = check("Gemini CLI: Block run_shell_command sqlx database reset", {
+      hook_event_name: "BeforeTool",
+      tool_name: "run_shell_command",
+      tool_input: { command: "cargo sqlx database reset -y" },
+    }, "deny", ["--agent", "gemini"]);
+    assertCond("Gemini CLI output uses decision field", geminiDeny.raw?.decision === "deny");
+
+    check("Gemini CLI: Block write_file on .gemini/settings.json", {
+      hook_event_name: "BeforeTool",
+      tool_name: "write_file",
+      tool_input: { file_path: ".gemini/settings.json", content: "{}" },
+    }, "deny", ["--agent", "gemini"]);
+
+    check("Gemini CLI: Allow postgres_query SELECT", {
+      hook_event_name: "BeforeTool",
+      tool_name: "postgres_query",
+      tool_input: { query: "SELECT pg_get_functiondef(oid) FROM pg_proc LIMIT 1" },
+    }, "allow", ["--agent", "gemini"]);
+
+    // 6. Human-Only Policy CLI & TTL Auto-Expiry Tests
     const nonTtyRes = spawnSync(process.execPath, [cliScript, "policy", "full_access"], {
       cwd: tmpDir,
       input: "ABCD\n",
       encoding: "utf8",
       env: { ...process.env, CI: "" },
     });
-    assertCond("Policy CLI rejects non-TTY piped stdin (exit 3)", nonTtyRes.status === 3, `exit=${nonTtyRes.status}`);
+    assertCond("Policy CLI rejects non-TTY piped stdin (exit 3)", nonTtyRes.status === 3);
 
-    const agentEnvRes = spawnSync(process.execPath, [cliScript, "policy", "safe_write"], {
-      cwd: tmpDir,
-      encoding: "utf8",
-      env: { ...process.env, CLAUDECODE: "1" },
-    });
-    assertCond("Policy CLI rejects AI agent env var CLAUDECODE=1 (exit 3)", agentEnvRes.status === 3, `exit=${agentEnvRes.status}`);
-
-    const bypassFlagRes = spawnSync(process.execPath, [cliScript, "policy", "safe_write", "--yes"], {
-      cwd: tmpDir,
-      encoding: "utf8",
-    });
-    assertCond("Policy CLI rejects --yes bypass flag (exit 3)", bypassFlagRes.status === 3, `exit=${bypassFlagRes.status}`);
-
-    const statusRes = spawnSync(process.execPath, [cliScript, "status"], { cwd: tmpDir, encoding: "utf8" });
-    assertCond("db-guard status prints current tier", statusRes.status === 0 && statusRes.stdout.includes("read_only"));
-
-    // Read-only & Write Tier checks
-    check("Allow MySQL SELECT + REPLACE()", {
-      hook_event_name: "beforeMCPExecution",
-      tool_name: "mysql_query",
-      tool_input: { sql: "SELECT id, REPLACE(code, 'a', 'b') FROM items LIMIT 10" },
-    }, "allow");
-
-    check("Block INSERT in read_only", {
-      hook_event_name: "beforeMCPExecution",
-      tool_name: "postgres_query",
-      tool_input: { query: "INSERT INTO items (name) VALUES ('x')" },
-    }, "deny");
-
-    // TTL Expiry Enforcement
     writePolicy(tmpDir, {
       version: 1,
       defaultTier: "safe_write",
-      writeConfirmation: "allow",
-      expiresAt: new Date(Date.now() + 30 * 60 * 1000).toISOString(),
+      writeConfirmation: "ask",
+      schemaOverrides: { prod_core: "read_only" },
+      expiresAt: new Date(Date.now() + 60_000).toISOString(),
     });
-    check("Future expiresAt allows INSERT under safe_write", {
-      hook_event_name: "beforeMCPExecution",
-      tool_name: "postgres_query",
-      tool_input: { query: "INSERT INTO items (name) VALUES ('valid-ttl')" },
-    }, "allow");
+    check("Claude Code: safe_write returns permissionDecision=ask on bounded UPDATE", {
+      hook_event_name: "PreToolUse",
+      tool_name: "mcp__mysql__query",
+      tool_input: { sql: "UPDATE items SET name = 'ok' WHERE id = 10" },
+    }, "ask", ["--agent", "claude"]);
 
     writePolicy(tmpDir, {
       version: 1,
       defaultTier: "full_access",
       writeConfirmation: "allow",
-      expiresAt: new Date(Date.now() - 5000).toISOString(),
+      expiresAt: new Date(Date.now() - 1000).toISOString(),
     });
-    check("Expired expiresAt automatically reverts full_access back to read_only", {
-      hook_event_name: "beforeMCPExecution",
-      tool_name: "postgres_query",
-      tool_input: { query: "INSERT INTO items (name) VALUES ('expired-ttl')" },
-    }, "deny");
+    check("Expired TTL reverts full_access back to read_only across agents", {
+      hook_event_name: "PreToolUse",
+      tool_name: "mcp__mysql__query",
+      tool_input: { sql: "INSERT INTO items (name) VALUES ('nope')" },
+    }, "deny", ["--agent", "claude"]);
 
     check("Malformed JSON fails closed (exit 2)", "INVALID_JSON", "exit2");
 

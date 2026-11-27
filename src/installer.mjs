@@ -1,10 +1,26 @@
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const ROOT_DIR = path.resolve(__dirname, "..");
+
+export const SUPPORTED_AGENTS = [
+  "cursor",
+  "claude",
+  "copilot",
+  "gemini",
+  "antigravity",
+  "hermes",
+  "windsurf",
+  "cline",
+  "codex",
+];
+
+const MANAGED_START = "<!-- agent-db-guard:start -->";
+const MANAGED_END = "<!-- agent-db-guard:end -->";
 
 function ensureGitignore(targetDir, entries) {
   const gitignorePath = path.join(targetDir, ".gitignore");
@@ -22,49 +38,154 @@ function ensureGitignore(targetDir, entries) {
   console.log(`  [gitignore] Added ${missing.join(", ")}`);
 }
 
+function copyFileMkdir(src, dest, label) {
+  fs.mkdirSync(path.dirname(dest), { recursive: true });
+  fs.copyFileSync(src, dest);
+  console.log(`  [${label}] ${dest}`);
+}
+
+function upsertManagedMarkdownBlock(filePath, markdownBody, label) {
+  const block = `${MANAGED_START}\n${markdownBody.trim()}\n${MANAGED_END}`;
+  if (!fs.existsSync(filePath)) {
+    fs.mkdirSync(path.dirname(filePath), { recursive: true });
+    fs.writeFileSync(filePath, block + "\n");
+    console.log(`  [${label}] Created ${filePath}`);
+    return;
+  }
+
+  const existing = fs.readFileSync(filePath, "utf8");
+  if (existing.includes(MANAGED_START) && existing.includes(MANAGED_END)) {
+    const startIdx = existing.indexOf(MANAGED_START);
+    const endIdx = existing.indexOf(MANAGED_END) + MANAGED_END.length;
+    const updated = existing.slice(0, startIdx) + block + existing.slice(endIdx);
+    fs.writeFileSync(filePath, updated);
+    console.log(`  [${label}] Updated managed section in ${filePath}`);
+  } else {
+    const sep = existing.endsWith("\n") ? "\n" : "\n\n";
+    fs.writeFileSync(filePath, existing + sep + block + "\n");
+    console.log(`  [${label}] Appended managed section to ${filePath}`);
+  }
+}
+
 function mergeCursorHooks(targetHooksPath) {
-  const hookCommand = "node .db-guard/db-guard-hook.mjs";
+  const hookCommand = "node .db-guard/db-guard-hook.mjs --agent cursor";
   const entry = { command: hookCommand, timeout: 5, failClosed: true };
   const events = ["beforeShellExecution", "beforeMCPExecution", "preToolUse"];
 
   const existing = fs.existsSync(targetHooksPath)
     ? JSON.parse(fs.readFileSync(targetHooksPath, "utf8"))
     : { version: 1, hooks: {} };
-
   existing.version = existing.version || 1;
   existing.hooks = existing.hooks || {};
 
   for (const ev of events) {
-    existing.hooks[ev] = Array.isArray(existing.hooks[ev]) ? existing.hooks[ev] : [];
-    if (!existing.hooks[ev].some((h) => h.command === hookCommand)) {
-      existing.hooks[ev].push({ ...entry });
-    }
+    existing.hooks[ev] = Array.isArray(existing.hooks[ev])
+      ? existing.hooks[ev].filter((h) => !String(h.command || "").includes("db-guard-hook.mjs"))
+      : [];
+    existing.hooks[ev].push({ ...entry });
   }
 
   fs.mkdirSync(path.dirname(targetHooksPath), { recursive: true });
   fs.writeFileSync(targetHooksPath, JSON.stringify(existing, null, 2) + "\n");
-  console.log(`  [hook] Configured ${targetHooksPath}`);
+  console.log(`  [cursor] ${targetHooksPath}`);
 }
 
-export function installGuardrail({ targetDir, mcpEngine = null }) {
+function mergeClaudeSettings(settingsPath) {
+  const hookCommand = "node .db-guard/db-guard-hook.mjs --agent claude";
+  const existing = fs.existsSync(settingsPath) ? JSON.parse(fs.readFileSync(settingsPath, "utf8")) : {};
+  existing.hooks = existing.hooks || {};
+  existing.hooks.PreToolUse = Array.isArray(existing.hooks.PreToolUse)
+    ? existing.hooks.PreToolUse.filter(
+        (entry) => !Array.isArray(entry.hooks) || !entry.hooks.some((h) => String(h.command || "").includes("db-guard-hook.mjs"))
+      )
+    : [];
+
+  existing.hooks.PreToolUse.push({
+    matcher: "Bash|Edit|Write|MultiEdit|NotebookEdit|mcp__.*",
+    hooks: [{ type: "command", command: hookCommand, timeout: 5 }],
+  });
+
+  fs.mkdirSync(path.dirname(settingsPath), { recursive: true });
+  fs.writeFileSync(settingsPath, JSON.stringify(existing, null, 2) + "\n");
+  console.log(`  [claude] ${settingsPath}`);
+}
+
+function writeCopilotHooks(hooksPath) {
+  const hookCmd = "node .db-guard/db-guard-hook.mjs --agent copilot";
+  const cfg = {
+    version: 1,
+    hooks: {
+      preToolUse: [
+        {
+          type: "command",
+          bash: hookCmd,
+          powershell: hookCmd,
+          timeoutSec: 5,
+        },
+      ],
+    },
+  };
+  fs.mkdirSync(path.dirname(hooksPath), { recursive: true });
+  fs.writeFileSync(hooksPath, JSON.stringify(cfg, null, 2) + "\n");
+  console.log(`  [copilot] ${hooksPath}`);
+}
+
+function mergeGeminiSettings(settingsPath) {
+  const hookCommand = "node .db-guard/db-guard-hook.mjs --agent gemini";
+  const existing = fs.existsSync(settingsPath) ? JSON.parse(fs.readFileSync(settingsPath, "utf8")) : {};
+  existing.hooks = existing.hooks || {};
+  existing.hooks.BeforeTool = Array.isArray(existing.hooks.BeforeTool)
+    ? existing.hooks.BeforeTool.filter(
+        (entry) => !Array.isArray(entry.hooks) || !entry.hooks.some((h) => String(h.command || "").includes("db-guard-hook.mjs"))
+      )
+    : [];
+
+  existing.hooks.BeforeTool.push({
+    matcher: ".*",
+    hooks: [{ name: "agent-db-guard", type: "command", command: hookCommand, timeout: 5000 }],
+  });
+
+  fs.mkdirSync(path.dirname(settingsPath), { recursive: true });
+  fs.writeFileSync(settingsPath, JSON.stringify(existing, null, 2) + "\n");
+  console.log(`  [gemini] ${settingsPath}`);
+}
+
+function resolveAgentsList(agentsOption) {
+  if (!agentsOption || agentsOption === "all") return new Set(SUPPORTED_AGENTS);
+  const selected = new Set();
+  for (const raw of String(agentsOption).split(",")) {
+    const a = raw.trim().toLowerCase();
+    if (!a) continue;
+    if (a === "all") return new Set(SUPPORTED_AGENTS);
+    if (!SUPPORTED_AGENTS.includes(a)) {
+      throw new Error(`Unknown agent "${a}". Supported: all, ${SUPPORTED_AGENTS.join(", ")}`);
+    }
+    selected.add(a);
+  }
+  return selected;
+}
+
+export function installGuardrail({ targetDir, mcpEngine = null, agents = "all", hermesGlobal = false }) {
   const resolvedTarget = path.resolve(targetDir || process.cwd());
   if (!fs.existsSync(resolvedTarget) || !fs.statSync(resolvedTarget).isDirectory()) {
     throw new Error(`Target directory does not exist: ${resolvedTarget}`);
   }
 
-  console.log(`\nInstalling agent-db-guard into: ${resolvedTarget}\n`);
+  const activeAgents = resolveAgentsList(agents);
+  console.log(`\nInstalling agent-db-guard into: ${resolvedTarget}`);
+  console.log(`Target agents: ${Array.from(activeAgents).join(", ")}\n`);
 
   const dbGuardDir = path.join(resolvedTarget, ".db-guard");
   fs.mkdirSync(dbGuardDir, { recursive: true });
 
-  // 1. Copy core runtime scripts into .db-guard/
+  // 1. Shared runtime in .db-guard/
   const runtimeSrc = path.join(ROOT_DIR, "templates", "runtime");
   for (const file of ["db-guard-hook.mjs", "db-query.mjs", "policy-cli.mjs", "ReadOnlyQuery.java", "connections.example.json"]) {
     fs.copyFileSync(path.join(runtimeSrc, file), path.join(dbGuardDir, file));
     console.log(`  [runtime] .db-guard/${file}`);
   }
 
-  // 2. Create human-only .db-guard/policy.json ONLY if not present
+  // 2. Human-only .db-guard/policy.json (never overwrite existing)
   const policyPath = path.join(dbGuardDir, "policy.json");
   if (!fs.existsSync(policyPath)) {
     fs.copyFileSync(path.join(runtimeSrc, "policy.default.json"), policyPath);
@@ -73,35 +194,80 @@ export function installGuardrail({ targetDir, mcpEngine = null }) {
     console.log(`  [policy] Preserved existing .db-guard/policy.json`);
   }
 
-  // 3. Install Cursor hooks, rules, and skill
-  mergeCursorHooks(path.join(resolvedTarget, ".cursor", "hooks.json"));
+  const skillSrc = path.join(ROOT_DIR, "templates", "skill", "SKILL.md");
+  const mdRuleSrc = path.join(ROOT_DIR, "templates", "rules", "database-safety.md");
+  const mdRuleContent = fs.readFileSync(mdRuleSrc, "utf8");
 
-  const cursorRulesDir = path.join(resolvedTarget, ".cursor", "rules");
-  fs.mkdirSync(cursorRulesDir, { recursive: true });
-  fs.copyFileSync(path.join(ROOT_DIR, "templates", "rules", "database-safety.mdc"), path.join(cursorRulesDir, "database-safety.mdc"));
-  console.log("  [rule] .cursor/rules/database-safety.mdc");
+  // 3. Per-Agent Adapters
+  if (activeAgents.has("cursor")) {
+    mergeCursorHooks(path.join(resolvedTarget, ".cursor", "hooks.json"));
+    copyFileMkdir(path.join(ROOT_DIR, "templates", "rules", "database-safety.mdc"), path.join(resolvedTarget, ".cursor", "rules", "database-safety.mdc"), "cursor");
+    copyFileMkdir(skillSrc, path.join(resolvedTarget, ".cursor", "skills", "db-guardrail", "SKILL.md"), "cursor");
+  }
 
-  const cursorSkillDir = path.join(resolvedTarget, ".cursor", "skills", "db-guardrail");
-  fs.mkdirSync(cursorSkillDir, { recursive: true });
-  fs.copyFileSync(path.join(ROOT_DIR, "templates", "skill", "SKILL.md"), path.join(cursorSkillDir, "SKILL.md"));
-  console.log("  [skill] .cursor/skills/db-guardrail/SKILL.md");
+  if (activeAgents.has("claude")) {
+    mergeClaudeSettings(path.join(resolvedTarget, ".claude", "settings.json"));
+    copyFileMkdir(skillSrc, path.join(resolvedTarget, ".claude", "skills", "db-guardrail", "SKILL.md"), "claude");
+  }
+
+  if (activeAgents.has("copilot")) {
+    writeCopilotHooks(path.join(resolvedTarget, ".github", "hooks", "db-guard.json"));
+    copyFileMkdir(skillSrc, path.join(resolvedTarget, ".github", "skills", "db-guardrail", "SKILL.md"), "copilot");
+    upsertManagedMarkdownBlock(path.join(resolvedTarget, ".github", "copilot-instructions.md"), mdRuleContent, "copilot");
+  }
+
+  if (activeAgents.has("gemini")) {
+    mergeGeminiSettings(path.join(resolvedTarget, ".gemini", "settings.json"));
+    copyFileMkdir(skillSrc, path.join(resolvedTarget, ".gemini", "skills", "db-guardrail", "SKILL.md"), "gemini");
+  }
+
+  if (activeAgents.has("antigravity")) {
+    copyFileMkdir(skillSrc, path.join(resolvedTarget, ".agent", "skills", "db-guardrail", "SKILL.md"), "antigravity");
+    copyFileMkdir(mdRuleSrc, path.join(resolvedTarget, ".agent", "rules", "database-safety.md"), "antigravity");
+  }
+
+  if (activeAgents.has("hermes") || activeAgents.has("codex")) {
+    copyFileMkdir(skillSrc, path.join(resolvedTarget, ".agents", "skills", "db-guardrail", "SKILL.md"), "agents-skill");
+    upsertManagedMarkdownBlock(path.join(resolvedTarget, "AGENTS.md"), mdRuleContent, "agents-md");
+  }
+
+  if (hermesGlobal) {
+    const hermesDest = path.join(os.homedir(), ".hermes", "skills", "db-guardrail", "SKILL.md");
+    copyFileMkdir(skillSrc, hermesDest, "hermes-global");
+  }
+
+  if (activeAgents.has("windsurf")) {
+    copyFileMkdir(mdRuleSrc, path.join(resolvedTarget, ".windsurf", "rules", "database-safety.md"), "windsurf");
+  }
+
+  if (activeAgents.has("cline")) {
+    copyFileMkdir(mdRuleSrc, path.join(resolvedTarget, ".clinerules", "database-safety.md"), "cline");
+  }
 
   // 4. Optional MCP template
   if (mcpEngine) {
     const mcpSrc = path.join(ROOT_DIR, "mcp-templates", `${mcpEngine}-readonly.mcp.json`);
-    const mcpDest = path.join(resolvedTarget, ".cursor", "mcp.json");
     if (!fs.existsSync(mcpSrc)) {
       console.warn(`  [warn] Unknown --mcp template "${mcpEngine}". Available: mysql, postgres, sqlite, mssql, mongodb`);
-    } else if (!fs.existsSync(mcpDest)) {
-      fs.copyFileSync(mcpSrc, mcpDest);
-      console.log(`  [mcp] Created .cursor/mcp.json from ${mcpEngine} template`);
     } else {
-      console.log("  [mcp] Preserved existing .cursor/mcp.json");
+      const mcpDest = path.join(resolvedTarget, ".cursor", "mcp.json");
+      if (!fs.existsSync(mcpDest)) {
+        copyFileMkdir(mcpSrc, mcpDest, "mcp");
+      }
+      if (activeAgents.has("claude")) {
+        const claudeMcpDest = path.join(resolvedTarget, ".mcp.json");
+        if (!fs.existsSync(claudeMcpDest)) copyFileMkdir(mcpSrc, claudeMcpDest, "mcp");
+      }
     }
   }
 
-  // 5. Gitignore sensitive connection files
-  ensureGitignore(resolvedTarget, [".db-guard/connections.json", ".cursor/mcp.json", ".cursor/db-connections.json"]);
+  // 5. Gitignore secret credential files
+  ensureGitignore(resolvedTarget, [
+    ".db-guard/connections.json",
+    ".cursor/mcp.json",
+    ".cursor/db-connections.json",
+    ".mcp.json",
+  ]);
 
-  console.log("\nDone! Database guardrails are active (defaultTier: read_only).\n");
+  console.log("\nDone! Multi-agent database guardrails are active (defaultTier: read_only).\n");
 }
